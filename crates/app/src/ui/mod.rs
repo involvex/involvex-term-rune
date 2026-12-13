@@ -1,3 +1,4 @@
+pub mod find;
 pub mod footer;
 pub mod grid;
 pub mod palette;

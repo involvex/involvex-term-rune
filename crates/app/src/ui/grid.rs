@@ -17,8 +17,15 @@ fn cell_size(font_size: f32) -> (f32, f32) {
 
 pub fn pane_layout(k: &Kit, s: &State, root: &PaneNode) -> El {
     let areas = layout_panes(root);
-    // Flat absolute-ish layout via nested splits for rune flex.
-    render_node(k, s, root, &areas)
+    let find_hits = if s.find_open {
+        match crate::ui::find::collect_hits(s) {
+            crate::ui::find::HitSet::Hits(h) => h,
+            _ => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
+    render_node(k, s, root, &areas, &find_hits)
 }
 
 fn render_node(
@@ -26,9 +33,10 @@ fn render_node(
     s: &State,
     node: &PaneNode,
     _areas: &std::collections::HashMap<String, session::panes::GridArea>,
+    find_hits: &[crate::ui::find::PaneHit],
 ) -> El {
     match node {
-        PaneNode::Leaf { pane_id, .. } => terminal_pane(k, s, pane_id),
+        PaneNode::Leaf { pane_id, .. } => terminal_pane(k, s, pane_id, find_hits),
         PaneNode::Split {
             dir,
             ratio,
@@ -49,7 +57,7 @@ fn render_node(
                             .h_full()
                             .grow(grow_first)
                             .min_w(40.0)
-                            .child(render_node(k, s, first, _areas)),
+                            .child(render_node(k, s, first, _areas, find_hits)),
                     )
                     .child(el().w(1.0).h_full().fill(k.c.border_muted))
                     .child(
@@ -57,7 +65,7 @@ fn render_node(
                             .h_full()
                             .grow(grow_second)
                             .min_w(40.0)
-                            .child(render_node(k, s, second, _areas)),
+                            .child(render_node(k, s, second, _areas, find_hits)),
                     ),
                 SplitDir::Horizontal => col()
                     .key(format!("split-{id}"))
@@ -68,7 +76,7 @@ fn render_node(
                             .w_full()
                             .grow(grow_first)
                             .min_h(40.0)
-                            .child(render_node(k, s, first, _areas)),
+                            .child(render_node(k, s, first, _areas, find_hits)),
                     )
                     .child(el().w_full().h(1.0).fill(k.c.border_muted))
                     .child(
@@ -76,14 +84,14 @@ fn render_node(
                             .w_full()
                             .grow(grow_second)
                             .min_h(40.0)
-                            .child(render_node(k, s, second, _areas)),
+                            .child(render_node(k, s, second, _areas, find_hits)),
                     ),
             }
         }
     }
 }
 
-fn terminal_pane(k: &Kit, s: &State, pane_id: &str) -> El {
+fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find::PaneHit]) -> El {
     let focused = s.focused_pane_id().as_deref() == Some(pane_id);
     let bg = Color::srgb(parse_hex(&s.settings.theme.bg).unwrap_or(0x1e1e1e));
     let fg = Color::srgb(parse_hex(&s.settings.theme.fg).unwrap_or(0xcccccc));
@@ -138,7 +146,11 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str) -> El {
         let snap = handle.snapshot();
 
         for (i, line) in snap.lines.iter().enumerate() {
-            let spans = runs_to_spans(&line.runs, &line.text, fg);
+            let mut spans = runs_to_spans(&line.runs, &line.text, fg);
+            if s.find_open {
+                let marks = crate::ui::find::hits_on_row(s, find_hits, pane_id, i);
+                spans = overlay_find_spans(spans, &line.text, &marks);
+            }
             let row_el = if spans.is_empty() {
                 text(line.text.clone())
                     .font(font)
@@ -166,6 +178,55 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str) -> El {
     }
 
     body
+}
+
+fn find_bg() -> Color {
+    Color::srgb(0x5a4a12)
+}
+fn find_current_bg() -> Color {
+    Color::srgb(0xc9a227)
+}
+
+fn char_range_to_bytes(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let mut bytes = [0usize; 2];
+    let mut i = 0usize;
+    for (b, _) in text.char_indices() {
+        if i == start {
+            bytes[0] = b;
+        }
+        if i == end {
+            bytes[1] = b;
+            return (bytes[0], bytes[1]);
+        }
+        i += 1;
+    }
+    if i == start {
+        bytes[0] = text.len();
+    }
+    if bytes[1] == 0 && end >= i {
+        bytes[1] = text.len();
+    }
+    (bytes[0], bytes[1].max(bytes[0]))
+}
+
+fn overlay_find_spans(
+    mut spans: Vec<Span>,
+    text: &str,
+    marks: &[(usize, usize, bool)],
+) -> Vec<Span> {
+    for &(start, end, current) in marks {
+        let (b0, b1) = char_range_to_bytes(text, start, end);
+        if b0 >= b1 {
+            continue;
+        }
+        let bg = if current {
+            find_current_bg()
+        } else {
+            find_bg()
+        };
+        spans.push(Span::new(b0, b1).bg(bg, 0.0));
+    }
+    spans
 }
 
 fn runs_to_spans(runs: &[term::ColorRun], text: &str, default_fg: Color) -> Vec<Span> {
@@ -202,6 +263,13 @@ fn parse_hex(s: &str) -> Option<u32> {
 }
 
 fn handle_term_key(st: &mut State, pane_id: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if matches!(ev.key, Key::Command('f')) && ev.mods.cmd && ev.mods.shift && !ev.mods.alt {
+        st.open_find();
+        return true;
+    }
+    if crate::ui::find::find_keys(st, ev, tx) {
+        return true;
+    }
     let Some(handle) = st.hub.get(pane_id) else {
         return false;
     };

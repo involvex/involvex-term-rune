@@ -62,7 +62,7 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
     Dialog::new("settings", "Settings")
         .description("Shared with the Electron app at ~/.involvex-term/settings.json")
         .open(s.settings_open)
-        .width(560.0)
+        .width(600.0)
         .height(520.0)
         .body_padded(true)
         .body_scrollable(true)
@@ -146,6 +146,113 @@ fn terminal_body(s: &State, k: &Kit) -> El {
                 .font(FONT_HINT)
                 .color(k.c.text_muted),
         )
+        .child(section_title(k, "Command snippets"))
+        .child(
+            text("Appear in the command palette as “Run: …”. Written into the focused pane.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        )
+        .child(snippet_list(s, k))
+        .child(
+            Button::new("Add snippet")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| st.add_snippet())
+                .build(k)
+                .key("add-snippet"),
+        )
+}
+
+fn snippet_list(s: &State, k: &Kit) -> El {
+    let mut list = col().key("snippet-list").w_full().gap(12.0);
+    if s.snippet_edits.is_empty() {
+        list = list.child(
+            text("No snippets yet.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted)
+                .key("snippet-empty"),
+        );
+    }
+    for i in 0..s.snippet_edits.len() {
+        list = list.child(snippet_row(s, k, i));
+    }
+    list
+}
+
+fn snippet_row(s: &State, k: &Kit, i: usize) -> El {
+    let edit = &s.snippet_edits[i];
+    let id = edit.id.clone();
+    col()
+        .key(format!("snippet-row-{id}"))
+        .w_full()
+        .gap(8.0)
+        .child(
+            Field::new()
+                .label("Name")
+                .control(
+                    TextInput::new(&edit.name)
+                        .label("Name")
+                        .placeholder("Shown in the palette")
+                        .width(None)
+                        .on_edit(move |st: &mut State| snippet_name_mut(st, i))
+                        .build(k)
+                        .key(format!("snippet-name-{id}")),
+                )
+                .build(k),
+        )
+        .child(
+            Field::new()
+                .label("Command")
+                .control(
+                    TextInput::new(&edit.command)
+                        .label("Command")
+                        .placeholder("Written into the focused pane")
+                        .width(None)
+                        .on_edit(move |st: &mut State| snippet_command_mut(st, i))
+                        .build(k)
+                        .key(format!("snippet-command-{id}")),
+                )
+                .build(k),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(
+                    Switch::new(edit.send_enter)
+                        .label("Enter")
+                        .on_toggle(move |st: &mut State| {
+                            if let Some(e) = st.snippet_edits.get_mut(i) {
+                                e.send_enter = !e.send_enter;
+                            }
+                        })
+                        .build(k)
+                        .key(format!("snippet-enter-{id}")),
+                )
+                .child(
+                    Button::new("Remove")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |st: &mut State| st.remove_snippet(i))
+                        .build(k)
+                        .key(format!("snippet-remove-{id}")),
+                ),
+        )
+}
+
+fn snippet_name_mut(st: &mut State, i: usize) -> &mut rune::TextEdit {
+    let i = clamp_snippet_i(st, i);
+    &mut st.snippet_edits[i].name
+}
+
+fn snippet_command_mut(st: &mut State, i: usize) -> &mut rune::TextEdit {
+    let i = clamp_snippet_i(st, i);
+    &mut st.snippet_edits[i].command
+}
+
+fn clamp_snippet_i(st: &mut State, i: usize) -> usize {
+    if st.snippet_edits.is_empty() {
+        st.add_snippet();
+    }
+    i.min(st.snippet_edits.len() - 1)
 }
 
 fn status_body(s: &State, k: &Kit) -> El {

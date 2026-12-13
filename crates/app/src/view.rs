@@ -4,7 +4,7 @@ use rune::{Cx, El, Key, KeyEvent, Tx, col, el};
 use session::SplitDir;
 
 use crate::State;
-use crate::ui::{footer, grid, palette, settings, tabs};
+use crate::ui::{find, footer, grid, palette, settings, tabs};
 
 fn titlebar_h() -> f32 {
     if cfg!(any(target_os = "macos", target_os = "windows")) {
@@ -32,6 +32,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
     let tabbar = tabs::tab_bar(k, s);
     let hairline = tabs::hairline(k.c.border_muted);
+    let find_bar = find::mount(s, k);
 
     let workspace = if let Some(tab) = s.tabs.get(s.active_tab) {
         grid::pane_layout(k, s, &tab.root)
@@ -57,10 +58,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_key(global_keys)
         .child(title_strip)
         .child(tabbar)
-        .child(hairline)
-        .child(workspace)
-        .child(tabs::hairline(k.c.border_muted))
-        .child(foot);
+        .child(hairline);
+
+    let body = if let Some(bar) = find_bar {
+        body.child(bar)
+            .child(tabs::hairline(k.c.border_muted))
+            .child(workspace)
+    } else {
+        body.child(workspace)
+    };
+
+    let body = body.child(tabs::hairline(k.c.border_muted)).child(foot);
 
     rune_kit::root(body, layer)
 }
@@ -69,9 +77,17 @@ fn global_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if palette::palette_keys(s, ev, tx) {
         return true;
     }
+    if find::find_keys(s, ev, tx) {
+        return true;
+    }
     // Ctrl+Shift+P command palette
     if matches!(ev.key, Key::Command('p')) && ev.mods.cmd && ev.mods.shift && !ev.mods.alt {
         s.open_palette();
+        return true;
+    }
+    // Ctrl+Shift+F find in terminal
+    if matches!(ev.key, Key::Command('f')) && ev.mods.cmd && ev.mods.shift && !ev.mods.alt {
+        s.open_find();
         return true;
     }
     // Ctrl+, open settings

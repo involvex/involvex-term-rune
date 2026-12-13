@@ -53,6 +53,14 @@ pub fn tab_bar(k: &Kit, s: &State) -> El {
                 .label("Command palette"),
         )
         .child(
+            Button::new("⌘F")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| st.open_find())
+                .build(k)
+                .key("find-open")
+                .label("Find in terminal"),
+        )
+        .child(
             Button::new("⚙")
                 .variant(ButtonVariant::Ghost)
                 .on_press(|st: &mut State| st.open_settings())

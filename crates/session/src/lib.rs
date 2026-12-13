@@ -26,6 +26,6 @@ pub use panes::{
     new_split_id, normalize_pane_tree, remove_leaf, split_leaf, total_panes, update_split_ratio,
 };
 pub use settings::{
-    AppSettings, CommandSnippet, SettingsLoad, config_dir, load_settings, save_settings,
-    session_path, settings_path,
+    AppSettings, CommandSnippet, SettingsLoad, config_dir, load_settings, new_snippet_id,
+    save_settings, session_path, settings_path,
 };

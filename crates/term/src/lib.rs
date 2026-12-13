@@ -3,10 +3,12 @@
 #![forbid(unsafe_code)]
 
 pub mod cwd;
+pub mod find;
 pub mod hub;
 pub mod profiles;
 pub mod rows;
 
+pub use find::{FindError, FindHit, FindOpts, find_in_lines};
 pub use hub::{MAX_LIVE_PTYS, PaneHandle, PaneId, TermHub};
 pub use profiles::{
     ProfileKind, ResolvedProfile, ShellProfile, builtin_profiles, default_profile_id, pick_profile,

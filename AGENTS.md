@@ -32,7 +32,7 @@
 
 ## Current work
 
-- See `ROADMAP.md`. Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P). Git/OpenCode status and palette branches refresh on `Latest` + `poll`.
+- See `ROADMAP.md`. Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P); find (`⌘F` / Ctrl+Shift+F); snippet editor (Settings → Terminal). Git/OpenCode status and palette branches refresh on `Latest` + `poll`.
 
 ## Learned preferences
 

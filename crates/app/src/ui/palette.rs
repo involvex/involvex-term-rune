@@ -47,6 +47,18 @@ pub fn catalog(s: &State) -> Vec<PaletteItem> {
             PaletteAction::OpenSettings,
         ),
         item(
+            "cmd:find",
+            "Find in terminal…",
+            "Ctrl+Shift+F",
+            PaletteAction::OpenFind,
+        ),
+        item(
+            "cmd:snippets",
+            "Command snippets…",
+            "Settings",
+            PaletteAction::OpenSnippets,
+        ),
+        item(
             "cmd:opencode",
             "Open OpenCode",
             "Ctrl+Shift+O",

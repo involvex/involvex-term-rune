@@ -9,10 +9,12 @@ use std::time::Duration;
 
 use rune::{AppSpec, Latest, TextEdit, Tx, Waker};
 use session::{
-    AppSettings, PaneNode, Place, SessionState, SplitDir, TabState, can_add_pane, first_leaf_id,
-    load_settings, new_pane_id, remove_leaf, save_settings, session_path, settings_path,
-    split_leaf,
+    AppSettings, CommandSnippet, PaneNode, Place, SessionState, SplitDir, TabState, can_add_pane,
+    first_leaf_id, load_settings, new_pane_id, new_snippet_id, remove_leaf, save_settings,
+    session_path, settings_path, split_leaf,
 };
+
+use crate::ui::find::HitSet;
 use term::TermHub;
 
 pub use view::view;
@@ -67,6 +69,48 @@ pub enum PaletteAction {
     ToggleCwd,
     RunSnippet { command: String, send_enter: bool },
     GitCheckout(String),
+    OpenFind,
+    OpenSnippets,
+}
+
+pub struct SnippetEdit {
+    pub id: String,
+    pub name: TextEdit,
+    pub command: TextEdit,
+    pub send_enter: bool,
+}
+
+impl SnippetEdit {
+    fn from_snippet(s: &CommandSnippet) -> Self {
+        Self {
+            id: if s.id.is_empty() {
+                new_snippet_id()
+            } else {
+                s.id.clone()
+            },
+            name: TextEdit::new(s.name.clone()),
+            command: TextEdit::new(s.command.clone()),
+            send_enter: s.send_enter,
+        }
+    }
+
+    fn blank() -> Self {
+        Self {
+            id: new_snippet_id(),
+            name: TextEdit::new("New snippet"),
+            command: TextEdit::new(""),
+            send_enter: true,
+        }
+    }
+
+    fn to_snippet(&self) -> CommandSnippet {
+        CommandSnippet {
+            id: self.id.clone(),
+            name: self.name.text.trim().to_string(),
+            command: self.command.text.trim().to_string(),
+            send_enter: self.send_enter,
+        }
+    }
 }
 
 pub struct State {
@@ -89,12 +133,19 @@ pub struct State {
     pub edit_font_family: TextEdit,
     pub edit_font_size: TextEdit,
     pub edit_start_dir: TextEdit,
+    pub snippet_edits: Vec<SnippetEdit>,
     pub palette_open: bool,
     pub palette_query: TextEdit,
     pub palette_index: usize,
     pub palette_mru: Vec<String>,
     pub palette_branches: Vec<String>,
     pub palette_latest: Latest<PaletteSnap>,
+    pub find_open: bool,
+    pub find_query: TextEdit,
+    pub find_case: bool,
+    pub find_regex: bool,
+    pub find_match_i: usize,
+    pub find_pane_id: Option<String>,
     bootstrapped: bool,
     status_tick: f64,
 }
@@ -119,6 +170,12 @@ impl Default for State {
             edit_font_family: TextEdit::new(settings.theme.font_family.clone()),
             edit_font_size: TextEdit::new(format!("{}", settings.theme.font_size as i32)),
             edit_start_dir: TextEdit::new(settings.terminal.start_dir.clone()),
+            snippet_edits: settings
+                .terminal
+                .snippets
+                .iter()
+                .map(SnippetEdit::from_snippet)
+                .collect(),
             settings,
             settings_raw: loaded.raw,
             tabs,
@@ -136,6 +193,12 @@ impl Default for State {
             palette_mru: session::load_palette_mru(&session::palette_mru_path()),
             palette_branches: Vec::new(),
             palette_latest: Latest::default().debounce(Duration::from_millis(120)),
+            find_open: false,
+            find_query: TextEdit::new(""),
+            find_case: false,
+            find_regex: false,
+            find_match_i: 0,
+            find_pane_id: None,
             bootstrapped: false,
             status_tick: -1.0,
         }
@@ -207,6 +270,11 @@ impl State {
         self.settings_open = true;
     }
 
+    pub fn open_snippet_editor(&mut self) {
+        self.open_settings();
+        self.settings_section = SettingsSection::Terminal;
+    }
+
     pub fn close_settings(&mut self) {
         self.settings_open = false;
     }
@@ -223,6 +291,75 @@ impl State {
         self.palette_open = false;
         self.palette_query = TextEdit::new("");
         self.palette_index = 0;
+    }
+
+    pub fn open_find(&mut self) {
+        self.find_open = true;
+        self.find_query = TextEdit::new("");
+        self.find_match_i = 0;
+        self.find_pane_id = self.focused_pane_id();
+    }
+
+    pub fn close_find(&mut self) {
+        self.find_open = false;
+        self.find_query = TextEdit::new("");
+        self.find_match_i = 0;
+    }
+
+    pub fn find_step(&mut self, dir: i32) {
+        let HitSet::Hits(hits) = crate::ui::find::collect_hits(self) else {
+            return;
+        };
+        let pane = self
+            .find_pane_id
+            .clone()
+            .or_else(|| self.focused_pane_id())
+            .unwrap_or_default();
+        let n = hits.iter().filter(|h| h.pane_id == pane).count();
+        if n == 0 {
+            return;
+        }
+        if dir >= 0 {
+            self.find_match_i = (self.find_match_i + 1) % n;
+        } else {
+            self.find_match_i = (self.find_match_i + n - 1) % n;
+        }
+    }
+
+    pub fn find_jump_pane(&mut self, dir: i32) {
+        let HitSet::Hits(hits) = crate::ui::find::collect_hits(self) else {
+            return;
+        };
+        let Some(tab) = self.tabs.get(self.active_tab) else {
+            return;
+        };
+        let ids: Vec<String> = session::collect_leaves(&tab.root)
+            .into_iter()
+            .filter_map(|n| match n {
+                PaneNode::Leaf { pane_id, .. } => Some(pane_id.clone()),
+                _ => None,
+            })
+            .collect();
+        if ids.len() <= 1 {
+            return;
+        }
+        let cur = self
+            .find_pane_id
+            .clone()
+            .or_else(|| self.focused_pane_id())
+            .unwrap_or_default();
+        let start = ids.iter().position(|p| p == &cur).unwrap_or(0);
+        let len = ids.len() as i32;
+        for step in 1..=ids.len() {
+            let i = (start as i32 + dir * step as i32).rem_euclid(len) as usize;
+            let id = &ids[i];
+            if hits.iter().any(|h| h.pane_id == *id) {
+                self.find_pane_id = Some(id.clone());
+                self.find_match_i = 0;
+                self.focus_pane(id.clone());
+                return;
+            }
+        }
     }
 
     pub fn run_palette_index(&mut self) {
@@ -256,6 +393,7 @@ impl State {
             PaletteAction::SplitV => self.split_focused(SplitDir::Vertical),
             PaletteAction::ClosePane => self.close_focused_pane(),
             PaletteAction::OpenSettings => self.open_settings(),
+            PaletteAction::OpenSnippets => self.open_snippet_editor(),
             PaletteAction::OpenCode => self.launch_opencode(None),
             PaletteAction::ContinueOpenCode(id) => self.launch_opencode(id.as_deref()),
             PaletteAction::GotoTab(i) => self.select_tab(i),
@@ -283,6 +421,7 @@ impl State {
                 }
                 self.write_focused(&bytes);
             }
+            PaletteAction::OpenFind => self.open_find(),
             PaletteAction::GitCheckout(branch) => {
                 let cwd = self
                     .focused_pane_id()
@@ -307,6 +446,7 @@ impl State {
             .tabs
             .get(index)
             .map(|t| first_leaf_id(&t.root).to_string());
+        self.close_find();
         self.request_status_refresh(false);
         self.persist_session();
     }
@@ -342,6 +482,31 @@ impl State {
         self.edit_font_family = TextEdit::new(self.settings.theme.font_family.clone());
         self.edit_font_size = TextEdit::new(format!("{}", self.settings.theme.font_size as i32));
         self.edit_start_dir = TextEdit::new(self.settings.terminal.start_dir.clone());
+        self.snippet_edits = self
+            .settings
+            .terminal
+            .snippets
+            .iter()
+            .map(SnippetEdit::from_snippet)
+            .collect();
+    }
+
+    pub fn add_snippet(&mut self) {
+        self.snippet_edits.push(SnippetEdit::blank());
+    }
+
+    pub fn remove_snippet(&mut self, index: usize) {
+        if index < self.snippet_edits.len() {
+            self.snippet_edits.remove(index);
+        }
+    }
+
+    pub fn apply_snippet_edits(&mut self) {
+        self.settings.terminal.snippets = self
+            .snippet_edits
+            .iter()
+            .map(SnippetEdit::to_snippet)
+            .collect();
     }
 
     pub fn apply_settings_edits(&mut self) {
@@ -361,6 +526,7 @@ impl State {
             self.settings.theme.font_size = size.clamp(8.0, 32.0);
         }
         self.settings.terminal.start_dir = self.edit_start_dir.text.trim().to_string();
+        self.apply_snippet_edits();
         self.persist_settings();
     }
 
@@ -613,9 +779,11 @@ mod tests {
 
     #[test]
     fn shell_renders_chrome() {
-        let mut state = State::default();
         // Avoid spawning real PTYs in headless CI.
-        state.bootstrapped = true;
+        let state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
         let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
         rt.frame(0.0);
         assert!(rt.find("tabbar").is_some());
@@ -625,8 +793,10 @@ mod tests {
 
     #[test]
     fn settings_dialog_opens() {
-        let mut state = State::default();
-        state.bootstrapped = true;
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
         state.open_settings();
         let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
         rt.frame(0.0);
@@ -635,12 +805,74 @@ mod tests {
 
     #[test]
     fn palette_dialog_opens() {
-        let mut state = State::default();
-        state.bootstrapped = true;
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
         state.open_palette();
         let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
         rt.frame(0.0);
         assert!(rt.state.palette_open);
         assert!(!crate::ui::palette::catalog(&rt.state).is_empty());
+    }
+
+    #[test]
+    fn find_bar_opens() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        state.open_find();
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.state.find_open);
+        assert!(rt.find("find-bar").is_some());
+        assert!(
+            crate::ui::palette::catalog(&rt.state)
+                .iter()
+                .any(|c| c.id == "cmd:find")
+        );
+    }
+
+    #[test]
+    fn snippet_editor_add_and_apply() {
+        let mut state = State {
+            bootstrapped: true,
+            snippet_edits: Vec::new(),
+            ..State::default()
+        };
+        state.add_snippet();
+        assert_eq!(state.snippet_edits.len(), 1);
+        state.snippet_edits[0].name = TextEdit::new("gs");
+        state.snippet_edits[0].command = TextEdit::new("git status");
+        state.snippet_edits[0].send_enter = true;
+        state.apply_snippet_edits();
+        assert_eq!(state.settings.terminal.snippets.len(), 1);
+        assert_eq!(state.settings.terminal.snippets[0].name, "gs");
+        assert_eq!(state.settings.terminal.snippets[0].command, "git status");
+        assert!(state.settings.terminal.snippets[0].send_enter);
+        state.remove_snippet(0);
+        state.apply_snippet_edits();
+        assert!(state.settings.terminal.snippets.is_empty());
+    }
+
+    #[test]
+    fn snippet_editor_opens_in_settings() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        state.open_snippet_editor();
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.state.settings_open);
+        assert_eq!(rt.state.settings_section, SettingsSection::Terminal);
+        assert!(rt.find("add-snippet").is_some());
+        assert!(rt.find("snippet-list").is_some());
+        assert!(
+            crate::ui::palette::catalog(&rt.state)
+                .iter()
+                .any(|c| c.id == "cmd:snippets")
+        );
     }
 }

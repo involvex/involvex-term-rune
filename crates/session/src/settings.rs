@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static SNIPPET_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThemeSettings {
@@ -163,6 +166,17 @@ pub struct CommandSnippet {
     pub command: String,
     #[serde(default = "default_true", rename = "sendEnter")]
     pub send_enter: bool,
+}
+
+pub fn new_snippet_id() -> String {
+    let n = SNIPPET_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    format!(
+        "snip-{}-{n}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -397,5 +411,13 @@ mod tests {
         let loaded = load_settings(&path);
         assert_eq!(loaded.settings.terminal.snippets.len(), 1);
         assert_eq!(loaded.settings.terminal.snippets[0].command, "git status");
+    }
+
+    #[test]
+    fn snippet_ids_are_unique() {
+        let a = new_snippet_id();
+        let b = new_snippet_id();
+        assert_ne!(a, b);
+        assert!(a.starts_with("snip-"));
     }
 }

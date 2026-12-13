@@ -11,10 +11,11 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 - [x] settings.json / session.json (lenient, unknown keys kept)
 - [x] In-app Settings dialog (Appearance / Terminal / Status / Agent)
 - [x] Defer PTY spawn + cache git/OpenCode via `Latest` (first-frame IO)
+- [ ] Command palette (Ctrl+Shift+P): fuzzy filter, MRU, tabs/splits/OC/snippets/git checkout
 
 ## Later
 
-1. Command palette, find, snippets, shell memory
+1. Find in terminal, snippet editor UI, shell memory (OSC 633) in the palette
 2. Single-instance argv (`sp` / `nt`) for `@involvex/term` CLI
 3. Tray, quake, Gist sync
 4. Explorer context menu + installers

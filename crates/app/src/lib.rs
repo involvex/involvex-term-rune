@@ -35,6 +35,38 @@ pub struct StatusSnap {
     pub oc_line: String,
     pub oc_session_id: Option<String>,
     pub oc_tab_title: Option<String>,
+    pub oc_sessions: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PaletteSnap {
+    pub branches: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PaletteItem {
+    pub id: String,
+    pub title: String,
+    pub hint: String,
+    pub action: PaletteAction,
+}
+
+#[derive(Debug, Clone)]
+pub enum PaletteAction {
+    NewTab,
+    CloseTab,
+    SplitH,
+    SplitV,
+    ClosePane,
+    OpenSettings,
+    OpenCode,
+    ContinueOpenCode(Option<String>),
+    GotoTab(usize),
+    ToggleGit,
+    ToggleOc,
+    ToggleCwd,
+    RunSnippet { command: String, send_enter: bool },
+    GitCheckout(String),
 }
 
 pub struct State {
@@ -57,6 +89,12 @@ pub struct State {
     pub edit_font_family: TextEdit,
     pub edit_font_size: TextEdit,
     pub edit_start_dir: TextEdit,
+    pub palette_open: bool,
+    pub palette_query: TextEdit,
+    pub palette_index: usize,
+    pub palette_mru: Vec<String>,
+    pub palette_branches: Vec<String>,
+    pub palette_latest: Latest<PaletteSnap>,
     bootstrapped: bool,
     status_tick: f64,
 }
@@ -92,6 +130,12 @@ impl Default for State {
             status_latest: Latest::default().debounce(Duration::from_millis(200)),
             settings_open: false,
             settings_section: SettingsSection::Appearance,
+            palette_open: false,
+            palette_query: TextEdit::new(""),
+            palette_index: 0,
+            palette_mru: session::load_palette_mru(&session::palette_mru_path()),
+            palette_branches: Vec::new(),
+            palette_latest: Latest::default().debounce(Duration::from_millis(120)),
             bootstrapped: false,
             status_tick: -1.0,
         }
@@ -165,6 +209,131 @@ impl State {
 
     pub fn close_settings(&mut self) {
         self.settings_open = false;
+    }
+
+    pub fn open_palette(&mut self) {
+        self.palette_open = true;
+        self.palette_query = TextEdit::new("");
+        self.palette_index = 0;
+        self.request_status_refresh(true);
+        self.request_palette_refresh();
+    }
+
+    pub fn close_palette(&mut self) {
+        self.palette_open = false;
+        self.palette_query = TextEdit::new("");
+        self.palette_index = 0;
+    }
+
+    pub fn run_palette_index(&mut self) {
+        let rows = crate::ui::palette::visible(self);
+        if rows.is_empty() {
+            return;
+        }
+        let i = self.palette_index.min(rows.len() - 1);
+        let id = rows[i].id.clone();
+        self.run_palette_id(&id);
+    }
+
+    pub fn run_palette_id(&mut self, id: &str) {
+        let rows = crate::ui::palette::visible(self);
+        let Some(item) = rows.into_iter().find(|c| c.id == id) else {
+            return;
+        };
+        self.palette_mru =
+            session::remember_palette_command(&session::palette_mru_path(), &item.id);
+        let action = item.action;
+        self.close_palette();
+        self.run_palette_action(action);
+    }
+
+    fn run_palette_action(&mut self, action: PaletteAction) {
+        self.ensure_shells();
+        match action {
+            PaletteAction::NewTab => self.new_tab(),
+            PaletteAction::CloseTab => self.close_tab(self.active_tab),
+            PaletteAction::SplitH => self.split_focused(SplitDir::Horizontal),
+            PaletteAction::SplitV => self.split_focused(SplitDir::Vertical),
+            PaletteAction::ClosePane => self.close_focused_pane(),
+            PaletteAction::OpenSettings => self.open_settings(),
+            PaletteAction::OpenCode => self.launch_opencode(None),
+            PaletteAction::ContinueOpenCode(id) => self.launch_opencode(id.as_deref()),
+            PaletteAction::GotoTab(i) => self.select_tab(i),
+            PaletteAction::ToggleGit => {
+                self.settings.footer.show_git = !self.settings.footer.show_git;
+                self.persist_settings();
+                self.request_status_refresh(true);
+            }
+            PaletteAction::ToggleOc => {
+                self.settings.footer.show_opencode = !self.settings.footer.show_opencode;
+                self.persist_settings();
+                self.request_status_refresh(true);
+            }
+            PaletteAction::ToggleCwd => {
+                self.settings.footer.show_cwd = !self.settings.footer.show_cwd;
+                self.persist_settings();
+            }
+            PaletteAction::RunSnippet {
+                command,
+                send_enter,
+            } => {
+                let mut bytes = command.into_bytes();
+                if send_enter {
+                    bytes.push(b'\r');
+                }
+                self.write_focused(&bytes);
+            }
+            PaletteAction::GitCheckout(branch) => {
+                let cwd = self
+                    .focused_pane_id()
+                    .and_then(|id| self.hub.get(&id))
+                    .map(|p| p.cwd().display().to_string())
+                    .unwrap_or_else(|| self.git_cwd.clone());
+                if !cwd.is_empty() {
+                    let _ = session::git_action(&cwd, &["checkout", &branch]);
+                    self.request_status_refresh(true);
+                    self.request_palette_refresh();
+                }
+            }
+        }
+    }
+
+    pub fn select_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.active_tab = index;
+        self.focused_pane = self
+            .tabs
+            .get(index)
+            .map(|t| first_leaf_id(&t.root).to_string());
+        self.request_status_refresh(false);
+        self.persist_session();
+    }
+
+    fn write_focused(&mut self, bytes: &[u8]) {
+        let Some(id) = self.focused_pane_id() else {
+            return;
+        };
+        if let Some(handle) = self.hub.get(&id) {
+            let _ = handle.write(bytes);
+        }
+    }
+
+    fn request_palette_refresh(&mut self) {
+        let cwd = self
+            .focused_pane_id()
+            .and_then(|id| self.hub.get(&id))
+            .map(|p| p.cwd().display().to_string())
+            .unwrap_or_else(|| self.git_cwd.clone());
+        if cwd.is_empty() {
+            self.palette_branches.clear();
+            return;
+        }
+        self.palette_latest
+            .request(cwd.clone(), move |_| PaletteSnap {
+                branches: session::list_local_branches(&cwd, 24),
+            });
     }
 
     pub fn sync_settings_edits(&mut self) {
@@ -379,6 +548,7 @@ impl State {
                     } else {
                         snap.oc_line = "OC".into();
                     }
+                    snap.oc_sessions = st.sessions.into_iter().map(|s| (s.id, s.title)).collect();
                 }
             }
             snap
@@ -399,7 +569,8 @@ fn load_session(path: &PathBuf) -> SessionState {
 }
 
 fn setup_state(s: &mut State, waker: Waker) {
-    s.status_latest.set_waker(waker);
+    s.status_latest.set_waker(waker.clone());
+    s.palette_latest.set_waker(waker);
 }
 
 fn poll_state(s: &mut State, t: f64, _tx: &mut Tx) -> bool {
@@ -413,6 +584,10 @@ fn poll_state(s: &mut State, t: f64, _tx: &mut Tx) -> bool {
         if !s.status.cwd.is_empty() {
             s.git_cwd = s.status.cwd.clone();
         }
+        changed = true;
+    }
+    if let Some(snap) = s.palette_latest.take() {
+        s.palette_branches = snap.branches;
         changed = true;
     }
     let refresh_s = (s.settings.footer.refresh_ms.max(500) as f64) / 1000.0;
@@ -456,5 +631,16 @@ mod tests {
         let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
         rt.frame(0.0);
         assert!(rt.find("settings").is_some() || rt.state.settings_open);
+    }
+
+    #[test]
+    fn palette_dialog_opens() {
+        let mut state = State::default();
+        state.bootstrapped = true;
+        state.open_palette();
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.state.palette_open);
+        assert!(!crate::ui::palette::catalog(&rt.state).is_empty());
     }
 }

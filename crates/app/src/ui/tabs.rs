@@ -45,6 +45,14 @@ pub fn tab_bar(k: &Kit, s: &State) -> El {
                 .label("Open OpenCode"),
         )
         .child(
+            Button::new("⌘P")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| st.open_palette())
+                .build(k)
+                .key("palette-open")
+                .label("Command palette"),
+        )
+        .child(
             Button::new("⚙")
                 .variant(ButtonVariant::Ghost)
                 .on_press(|st: &mut State| st.open_settings())

@@ -220,6 +220,36 @@ pub fn get_remote_url(cwd: &str, remote: &str) -> Option<String> {
     url
 }
 
+pub fn list_local_branches(cwd: &str, limit: usize) -> Vec<String> {
+    let Some(root) = find_repo_root(Path::new(cwd)) else {
+        return Vec::new();
+    };
+    let Some(out) = run_git(
+        &root,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "--sort=-committerdate",
+            "refs/heads",
+        ],
+    ) else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut branches = Vec::new();
+    for line in out.lines() {
+        let name = line.trim();
+        if name.is_empty() || !seen.insert(name.to_string()) {
+            continue;
+        }
+        branches.push(name.to_string());
+        if branches.len() >= limit {
+            break;
+        }
+    }
+    branches
+}
+
 pub fn git_action(cwd: &str, args: &[&str]) -> Result<(), String> {
     let root = find_repo_root(Path::new(cwd)).ok_or_else(|| "not a git repo".to_string())?;
     let out = Command::new("git")

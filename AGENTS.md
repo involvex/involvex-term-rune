@@ -32,7 +32,7 @@
 
 ## Current work
 
-- See `ROADMAP.md`. Settings dialog is in-app (`⚙` / Ctrl+,); git/OpenCode status refresh runs on `Latest` + `poll`.
+- See `ROADMAP.md`. Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P). Git/OpenCode status and palette branches refresh on `Latest` + `poll`.
 
 ## Learned preferences
 

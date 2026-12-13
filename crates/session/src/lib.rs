@@ -5,6 +5,7 @@
 pub mod agent;
 pub mod cli;
 pub mod git;
+pub mod palette;
 pub mod panes;
 pub mod settings;
 
@@ -13,13 +14,18 @@ pub use agent::{
     launch_command, opencode_available,
 };
 pub use cli::{CliCommand, SplitDirection, parse_cli_args};
-pub use git::{GitStatus, find_repo_root, get_git_status, get_remote_url, git_action};
+pub use git::{
+    GitStatus, find_repo_root, get_git_status, get_remote_url, git_action, list_local_branches,
+};
+pub use palette::{
+    filter_commands, load_palette_mru, palette_mru_path, remember_palette_command, score_fuzzy,
+};
 pub use panes::{
     MAX_PANES_PER_TAB, MAX_TABS, MAX_TOTAL_PANES, PaneNode, Place, SessionState, SplitDir,
     TabState, can_add_pane, collect_leaves, count_leaves, first_leaf_id, layout_panes, new_pane_id,
     new_split_id, normalize_pane_tree, remove_leaf, split_leaf, total_panes, update_split_ratio,
 };
 pub use settings::{
-    AppSettings, SettingsLoad, config_dir, load_settings, save_settings, session_path,
-    settings_path,
+    AppSettings, CommandSnippet, SettingsLoad, config_dir, load_settings, save_settings,
+    session_path, settings_path,
 };

@@ -1,0 +1,296 @@
+//! Ctrl+Shift+P command palette overlay.
+
+use rune::{El, Key, KeyEvent, TextStyle, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput};
+
+use crate::{PaletteAction, PaletteItem, State};
+
+const FONT_TITLE: TextStyle = TextStyle::new(13.0, 560.0).lh(18.0);
+const FONT_HINT: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
+
+pub fn catalog(s: &State) -> Vec<PaletteItem> {
+    let mut items = vec![
+        item(
+            "cmd:new-tab",
+            "New tab",
+            "Ctrl+Shift+T",
+            PaletteAction::NewTab,
+        ),
+        item(
+            "cmd:close-tab",
+            "Close active tab",
+            "Ctrl+Shift+W",
+            PaletteAction::CloseTab,
+        ),
+        item(
+            "cmd:split-pane",
+            "Split pane horizontally",
+            "Shift+Alt+D",
+            PaletteAction::SplitH,
+        ),
+        item(
+            "cmd:split-pane-vertical",
+            "Split pane vertically",
+            "Shift+Alt+V",
+            PaletteAction::SplitV,
+        ),
+        item(
+            "cmd:close-pane",
+            "Close active pane",
+            "Shift+Alt+C",
+            PaletteAction::ClosePane,
+        ),
+        item(
+            "cmd:settings",
+            "Open settings",
+            "Ctrl+,",
+            PaletteAction::OpenSettings,
+        ),
+        item(
+            "cmd:opencode",
+            "Open OpenCode",
+            "Ctrl+Shift+O",
+            PaletteAction::OpenCode,
+        ),
+        item(
+            "cmd:opencode-continue",
+            "Continue OpenCode",
+            s.status
+                .oc_tab_title
+                .clone()
+                .unwrap_or_else(|| "latest session".into()),
+            PaletteAction::ContinueOpenCode(s.status.oc_session_id.clone()),
+        ),
+        item(
+            "cmd:toggle-git",
+            if s.settings.footer.show_git {
+                "Hide Git status"
+            } else {
+                "Show Git status"
+            },
+            "footer",
+            PaletteAction::ToggleGit,
+        ),
+        item(
+            "cmd:toggle-agent",
+            if s.settings.footer.show_opencode {
+                "Hide OpenCode status"
+            } else {
+                "Show OpenCode status"
+            },
+            "footer",
+            PaletteAction::ToggleOc,
+        ),
+        item(
+            "cmd:toggle-cwd",
+            if s.settings.footer.show_cwd {
+                "Hide path (CWD)"
+            } else {
+                "Show path (CWD)"
+            },
+            "footer",
+            PaletteAction::ToggleCwd,
+        ),
+    ];
+
+    for (id, title) in &s.status.oc_sessions {
+        items.push(item(
+            &format!("cmd:oc-session-{id}"),
+            &format!("Continue session: {title}"),
+            "OpenCode",
+            PaletteAction::ContinueOpenCode(Some(id.clone())),
+        ));
+    }
+
+    for snippet in &s.settings.terminal.snippets {
+        if snippet.command.trim().is_empty() {
+            continue;
+        }
+        let name = if snippet.name.trim().is_empty() {
+            snippet.command.as_str()
+        } else {
+            snippet.name.as_str()
+        };
+        items.push(item(
+            &format!("cmd:snippet-{}", snippet.id),
+            &format!("Run: {name}"),
+            &snippet.command,
+            PaletteAction::RunSnippet {
+                command: snippet.command.clone(),
+                send_enter: snippet.send_enter,
+            },
+        ));
+    }
+
+    for (i, tab) in s.tabs.iter().enumerate() {
+        let title = tab
+            .custom_title
+            .as_deref()
+            .filter(|t| !t.is_empty())
+            .unwrap_or(tab.title.as_str());
+        items.push(item(
+            &format!("cmd:goto-{i}"),
+            &format!("Go to tab {}: {title}", i + 1),
+            "",
+            PaletteAction::GotoTab(i),
+        ));
+    }
+
+    for branch in &s.palette_branches {
+        let hint = if s.status.git_line.split('*').next().unwrap_or("").trim() == branch.as_str() {
+            "current"
+        } else {
+            "local"
+        };
+        items.push(item(
+            &format!("cmd:git-checkout-{branch}"),
+            &format!("Checkout: {branch}"),
+            hint,
+            PaletteAction::GitCheckout(branch.clone()),
+        ));
+    }
+
+    items
+}
+
+fn item(id: &str, title: &str, hint: impl Into<String>, action: PaletteAction) -> PaletteItem {
+    PaletteItem {
+        id: id.to_string(),
+        title: title.to_string(),
+        hint: hint.into(),
+        action,
+    }
+}
+
+pub fn visible(s: &State) -> Vec<PaletteItem> {
+    session::filter_commands(
+        catalog(s),
+        &s.palette_query.text,
+        &s.palette_mru,
+        |c| c.id.as_str(),
+        |c| c.title.as_str(),
+        |c| c.hint.as_str(),
+    )
+}
+
+pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let rows = visible(s);
+    let selected = if rows.is_empty() {
+        0
+    } else {
+        s.palette_index.min(rows.len() - 1)
+    };
+
+    let search = TextInput::new(&s.palette_query)
+        .label("Command palette")
+        .placeholder("Type a command, branch, session, or tab…")
+        .width(None)
+        .on_edit(|st: &mut State| {
+            st.palette_index = 0;
+            &mut st.palette_query
+        })
+        .build(k)
+        .key("palette-query");
+
+    let mut list = col().key("palette-list").w_full().gap(2.0);
+    if rows.is_empty() {
+        list = list.child(
+            text("No matching commands")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        );
+    }
+    for (i, cmd) in rows.iter().enumerate() {
+        let is_sel = i == selected;
+        let id = cmd.id.clone();
+        let bg = if is_sel {
+            k.c.layer_02
+        } else {
+            k.c.bg_base.alpha(0.0)
+        };
+        let title_color = if is_sel {
+            k.c.text_strong
+        } else {
+            k.c.text_base
+        };
+        list = list.child(
+            row()
+                .key(format!("palette-row-{i}"))
+                .w_full()
+                .px(8.0)
+                .py(6.0)
+                .gap(8.0)
+                .center_y()
+                .fill(bg)
+                .radius(6.0)
+                .focusable(true)
+                .label(cmd.title.clone())
+                .on_press(move |st: &mut State| st.run_palette_id(&id))
+                .child(
+                    text(cmd.title.clone())
+                        .font(FONT_TITLE)
+                        .color(title_color)
+                        .grow(1.0),
+                )
+                .child(text(cmd.hint.clone()).font(FONT_HINT).color(k.c.text_muted)),
+        );
+    }
+
+    let body = col()
+        .key("palette-body")
+        .w_full()
+        .gap(10.0)
+        .focusable(true)
+        .on_key(palette_keys)
+        .child(search)
+        .child(list);
+
+    let footer = row().w_full().justify_end().child(
+        Button::new("Close")
+            .variant(ButtonVariant::Ghost)
+            .on_press(|st: &mut State| st.close_palette())
+            .build(k)
+            .key("palette-close"),
+    );
+
+    Dialog::new("palette", "Command palette")
+        .description("Ctrl+Shift+P · Enter to run · Esc to close")
+        .open(s.palette_open)
+        .width(540.0)
+        .height(480.0)
+        .body_padded(true)
+        .body_scrollable(true)
+        .on_close(|st: &mut State| st.close_palette())
+        .child(body)
+        .footer(footer)
+        .build(k, layer);
+}
+
+pub fn palette_keys(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    if !s.palette_open {
+        return false;
+    }
+    if matches!(ev.key, Key::Escape) {
+        s.close_palette();
+        return true;
+    }
+    let n = visible(s).len();
+    if n == 0 {
+        return matches!(ev.key, Key::Down | Key::Up | Key::Enter);
+    }
+    match ev.key {
+        Key::Down => {
+            s.palette_index = (s.palette_index + 1).min(n - 1);
+            true
+        }
+        Key::Up => {
+            s.palette_index = s.palette_index.saturating_sub(1);
+            true
+        }
+        Key::Enter => {
+            s.run_palette_index();
+            true
+        }
+        _ => false,
+    }
+}

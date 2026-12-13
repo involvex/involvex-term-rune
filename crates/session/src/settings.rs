@@ -153,6 +153,18 @@ impl Default for TabsSettings {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct CommandSnippet {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default = "default_true", rename = "sendEnter")]
+    pub send_enter: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TerminalSettings {
     #[serde(default, rename = "startDir")]
@@ -163,6 +175,8 @@ pub struct TerminalSettings {
     pub scrollback: u32,
     #[serde(default = "default_true")]
     pub scrollbar: bool,
+    #[serde(default)]
+    pub snippets: Vec<CommandSnippet>,
 }
 
 fn default_scrollback() -> u32 {
@@ -176,6 +190,7 @@ impl Default for TerminalSettings {
             default_profile_id: String::new(),
             scrollback: default_scrollback(),
             scrollbar: true,
+            snippets: Vec::new(),
         }
     }
 }
@@ -368,5 +383,19 @@ mod tests {
         let dir = tempdir().unwrap();
         let loaded = load_settings(&dir.path().join("nope.json"));
         assert_eq!(loaded.settings.theme.bg, "#1e1e1e");
+    }
+
+    #[test]
+    fn loads_terminal_snippets() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(
+            &path,
+            r##"{"terminal":{"snippets":[{"id":"s1","name":"gs","command":"git status","sendEnter":true}]}}"##,
+        )
+        .unwrap();
+        let loaded = load_settings(&path);
+        assert_eq!(loaded.settings.terminal.snippets.len(), 1);
+        assert_eq!(loaded.settings.terminal.snippets[0].command, "git status");
     }
 }

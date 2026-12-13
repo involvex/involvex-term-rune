@@ -4,7 +4,7 @@ use rune::{Cx, El, Key, KeyEvent, Tx, col, el};
 use session::SplitDir;
 
 use crate::State;
-use crate::ui::{footer, grid, settings, tabs};
+use crate::ui::{footer, grid, palette, settings, tabs};
 
 fn titlebar_h() -> f32 {
     if cfg!(any(target_os = "macos", target_os = "windows")) {
@@ -22,6 +22,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
     let mut layer = Vec::new();
     settings::mount(s, k, &mut layer);
+    palette::mount(s, k, &mut layer);
 
     let title_strip = el()
         .key("titlebar")
@@ -64,7 +65,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     rune_kit::root(body, layer)
 }
 
-fn global_keys(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+fn global_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if palette::palette_keys(s, ev, tx) {
+        return true;
+    }
+    // Ctrl+Shift+P command palette
+    if matches!(ev.key, Key::Command('p')) && ev.mods.cmd && ev.mods.shift && !ev.mods.alt {
+        s.open_palette();
+        return true;
+    }
     // Ctrl+, open settings
     if ev.mods.cmd
         && !ev.mods.shift

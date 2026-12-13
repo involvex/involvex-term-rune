@@ -1,0 +1,261 @@
+//! Visible grid snapshot extracted from alacritty_terminal.
+
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Line, Point};
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::{Term, TermMode};
+use alacritty_terminal::vte::ansi::{Color as AColor, NamedColor};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rgb8 {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl Rgb8 {
+    pub const fn new(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+
+    pub fn to_srgb_u32(self) -> u32 {
+        ((self.r as u32) << 16) | ((self.g as u32) << 8) | self.b as u32
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColorRun {
+    pub start: usize,
+    pub end: usize,
+    pub fg: Rgb8,
+    pub bg: Option<Rgb8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisibleRow {
+    pub text: String,
+    pub runs: Vec<ColorRun>,
+}
+
+#[derive(Debug, Clone)]
+pub struct VisibleSnapshot {
+    pub cols: usize,
+    pub rows: usize,
+    pub lines: Vec<VisibleRow>,
+    pub cursor: Option<(usize, usize)>,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TermGeom {
+    pub cols: usize,
+    pub rows: usize,
+}
+
+impl TermGeom {
+    pub fn new(cols: usize, rows: usize) -> Self {
+        Self {
+            cols: cols.max(1),
+            rows: rows.max(1),
+        }
+    }
+}
+
+impl Dimensions for TermGeom {
+    fn total_lines(&self) -> usize {
+        self.rows
+    }
+
+    fn screen_lines(&self) -> usize {
+        self.rows
+    }
+
+    fn columns(&self) -> usize {
+        self.cols
+    }
+}
+
+const DEFAULT_FG: Rgb8 = Rgb8::new(0xcc, 0xcc, 0xcc);
+const DEFAULT_BG: Rgb8 = Rgb8::new(0x1e, 0x1e, 0x1e);
+
+fn named_rgb(named: NamedColor) -> Rgb8 {
+    match named {
+        NamedColor::Black => Rgb8::new(0x00, 0x00, 0x00),
+        NamedColor::Red => Rgb8::new(0xcd, 0x31, 0x31),
+        NamedColor::Green => Rgb8::new(0x0d, 0xbc, 0x79),
+        NamedColor::Yellow => Rgb8::new(0xe5, 0xe5, 0x10),
+        NamedColor::Blue => Rgb8::new(0x24, 0x72, 0xc8),
+        NamedColor::Magenta => Rgb8::new(0xbc, 0x3f, 0xbc),
+        NamedColor::Cyan => Rgb8::new(0x11, 0xa8, 0xcd),
+        NamedColor::White => Rgb8::new(0xe5, 0xe5, 0xe5),
+        NamedColor::BrightBlack => Rgb8::new(0x66, 0x66, 0x66),
+        NamedColor::BrightRed => Rgb8::new(0xf1, 0x4c, 0x4c),
+        NamedColor::BrightGreen => Rgb8::new(0x23, 0xd1, 0x8b),
+        NamedColor::BrightYellow => Rgb8::new(0xf5, 0xf5, 0x43),
+        NamedColor::BrightBlue => Rgb8::new(0x3b, 0x8e, 0xea),
+        NamedColor::BrightMagenta => Rgb8::new(0xd6, 0x70, 0xd6),
+        NamedColor::BrightCyan => Rgb8::new(0x29, 0xb8, 0xdb),
+        NamedColor::BrightWhite => Rgb8::new(0xe5, 0xe5, 0xe5),
+        NamedColor::Foreground => DEFAULT_FG,
+        NamedColor::Background => DEFAULT_BG,
+        NamedColor::Cursor => DEFAULT_FG,
+        _ => DEFAULT_FG,
+    }
+}
+
+fn resolve_color(c: AColor, cell_fg: bool) -> Rgb8 {
+    let fallback = if cell_fg { DEFAULT_FG } else { DEFAULT_BG };
+    match c {
+        AColor::Named(n) => named_rgb(n),
+        AColor::Spec(rgb) => Rgb8::new(rgb.r, rgb.g, rgb.b),
+        AColor::Indexed(i) => indexed_rgb(i).unwrap_or(fallback),
+    }
+}
+
+fn indexed_rgb(i: u8) -> Option<Rgb8> {
+    if i < 16 {
+        let named = match i {
+            0 => NamedColor::Black,
+            1 => NamedColor::Red,
+            2 => NamedColor::Green,
+            3 => NamedColor::Yellow,
+            4 => NamedColor::Blue,
+            5 => NamedColor::Magenta,
+            6 => NamedColor::Cyan,
+            7 => NamedColor::White,
+            8 => NamedColor::BrightBlack,
+            9 => NamedColor::BrightRed,
+            10 => NamedColor::BrightGreen,
+            11 => NamedColor::BrightYellow,
+            12 => NamedColor::BrightBlue,
+            13 => NamedColor::BrightMagenta,
+            14 => NamedColor::BrightCyan,
+            _ => NamedColor::BrightWhite,
+        };
+        return Some(named_rgb(named));
+    }
+    if (16..232).contains(&i) {
+        let n = i - 16;
+        let r = n / 36;
+        let g = (n % 36) / 6;
+        let b = n % 6;
+        let ramp = |v: u8| if v == 0 { 0 } else { 55 + 40 * v };
+        return Some(Rgb8::new(ramp(r), ramp(g), ramp(b)));
+    }
+    if (232..=255).contains(&i) {
+        let v = 8 + 10 * (i - 232);
+        return Some(Rgb8::new(v, v, v));
+    }
+    None
+}
+
+pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
+    let cols = term.columns();
+    let rows = term.screen_lines();
+    let mut lines = Vec::with_capacity(rows);
+
+    let grid = term.grid();
+    for row_i in 0..rows {
+        let line_idx = Line(row_i as i32);
+        let mut text = String::with_capacity(cols);
+        let mut runs: Vec<ColorRun> = Vec::new();
+        let mut run_start = 0usize;
+        let mut run_fg = DEFAULT_FG;
+        let mut run_bg: Option<Rgb8> = None;
+
+        for col in 0..cols {
+            let cell = &grid[Point::new(line_idx, Column(col))];
+            let flags = cell.flags;
+            let ch = if flags.intersects(
+                Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
+            ) || cell.c == '\0'
+            {
+                ' '
+            } else {
+                cell.c
+            };
+            text.push(ch);
+
+            let fg = resolve_color(cell.fg, true);
+            let bg = {
+                let b = resolve_color(cell.bg, false);
+                if b == DEFAULT_BG { None } else { Some(b) }
+            };
+
+            if col == 0 {
+                run_fg = fg;
+                run_bg = bg;
+                run_start = 0;
+            } else if fg != run_fg || bg != run_bg {
+                runs.push(ColorRun {
+                    start: run_start,
+                    end: col,
+                    fg: run_fg,
+                    bg: run_bg,
+                });
+                run_start = col;
+                run_fg = fg;
+                run_bg = bg;
+            }
+        }
+        runs.push(ColorRun {
+            start: run_start,
+            end: cols,
+            fg: run_fg,
+            bg: run_bg,
+        });
+
+        // Trim trailing spaces from text for LiveText equality, keep full runs for layout.
+        let trimmed = text.trim_end().to_string();
+        lines.push(VisibleRow {
+            text: if trimmed.is_empty() {
+                String::new()
+            } else {
+                text.trim_end().to_string()
+            },
+            runs,
+        });
+    }
+
+    let cursor = if term.mode().contains(TermMode::SHOW_CURSOR) {
+        let c = term.grid().cursor.point;
+        if c.line.0 >= 0 {
+            Some((c.line.0 as usize, c.column.0))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    VisibleSnapshot {
+        cols,
+        rows,
+        lines,
+        cursor,
+        revision,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alacritty_terminal::event::VoidListener;
+    use alacritty_terminal::term::Config;
+    use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+
+    #[test]
+    fn extracts_plain_text() {
+        let geom = TermGeom::new(20, 5);
+        let mut term = Term::new(Config::default(), &geom, VoidListener);
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut term, b"hi\r\n");
+        let snap = extract_visible(&term, 1);
+        assert_eq!(snap.rows, 5);
+        assert!(
+            snap.lines[0].text.starts_with("hi"),
+            "{:?}",
+            snap.lines[0].text
+        );
+    }
+}

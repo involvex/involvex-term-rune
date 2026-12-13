@@ -1,0 +1,266 @@
+//! Settings dialog wired to `~/.involvex-term/settings.json`.
+
+use rune::{El, TextEdit, TextStyle, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Dialog, Field, Kit, SegmentedControl, Switch, TextInput};
+
+use crate::{SettingsSection, State};
+
+const FONT_SECTION: TextStyle = TextStyle::new(13.0, 600.0).lh(18.0);
+const FONT_HINT: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
+
+pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let section = match s.settings_section {
+        SettingsSection::Appearance => appearance_body(s, k),
+        SettingsSection::Terminal => terminal_body(s, k),
+        SettingsSection::Status => status_body(s, k),
+        SettingsSection::Agent => agent_body(s, k),
+    };
+
+    let nav = SegmentedControl::new(
+        &["Appearance", "Terminal", "Status", "Agent"],
+        Some(s.settings_section as usize),
+    )
+    .on_pick(|st: &mut State, i, _: &mut Tx| {
+        st.settings_section = match i {
+            1 => SettingsSection::Terminal,
+            2 => SettingsSection::Status,
+            3 => SettingsSection::Agent,
+            _ => SettingsSection::Appearance,
+        };
+    })
+    .build(k)
+    .key("settings-nav");
+
+    let body = col()
+        .key("settings-body")
+        .w_full()
+        .gap(16.0)
+        .child(nav)
+        .child(section);
+
+    let footer = row()
+        .w_full()
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new("Close")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| st.close_settings())
+                .build(k)
+                .key("settings-close"),
+        )
+        .child(
+            Button::new("Save")
+                .on_press(|st: &mut State| {
+                    st.apply_settings_edits();
+                    st.close_settings();
+                })
+                .build(k)
+                .key("settings-save"),
+        );
+
+    Dialog::new("settings", "Settings")
+        .description("Shared with the Electron app at ~/.involvex-term/settings.json")
+        .open(s.settings_open)
+        .width(560.0)
+        .height(520.0)
+        .body_padded(true)
+        .body_scrollable(true)
+        .on_close(|st: &mut State| st.close_settings())
+        .child(body)
+        .footer(footer)
+        .build(k, layer);
+}
+
+fn appearance_body(s: &State, k: &Kit) -> El {
+    col()
+        .key("settings-appearance")
+        .w_full()
+        .gap(12.0)
+        .child(section_title(k, "Theme"))
+        .child(labeled_input(
+            k,
+            "Background",
+            &s.edit_bg,
+            "Hex color, e.g. #1e1e1e",
+            |st| &mut st.edit_bg,
+        ))
+        .child(labeled_input(
+            k,
+            "Foreground",
+            &s.edit_fg,
+            "Hex color, e.g. #cccccc",
+            |st| &mut st.edit_fg,
+        ))
+        .child(labeled_input(
+            k,
+            "Font family",
+            &s.edit_font_family,
+            "Primary monospace family",
+            |st| &mut st.edit_font_family,
+        ))
+        .child(labeled_input(
+            k,
+            "Font size",
+            &s.edit_font_size,
+            "Points (8–32)",
+            |st| &mut st.edit_font_size,
+        ))
+}
+
+fn terminal_body(s: &State, k: &Kit) -> El {
+    col()
+        .key("settings-terminal")
+        .w_full()
+        .gap(12.0)
+        .child(section_title(k, "Startup & tabs"))
+        .child(
+            Switch::new(s.settings.tabs.restore_session)
+                .label("Restore tabs and splits on launch")
+                .on_toggle(|st: &mut State| {
+                    st.settings.tabs.restore_session = !st.settings.tabs.restore_session;
+                    st.persist_settings();
+                })
+                .build(k)
+                .key("restore-session"),
+        )
+        .child(
+            Switch::new(s.settings.tabs.confirm_close)
+                .label("Confirm before closing a tab")
+                .on_toggle(|st: &mut State| {
+                    st.settings.tabs.confirm_close = !st.settings.tabs.confirm_close;
+                    st.persist_settings();
+                })
+                .build(k)
+                .key("confirm-close"),
+        )
+        .child(labeled_input(
+            k,
+            "Start directory",
+            &s.edit_start_dir,
+            "Blank = home / previous cwd",
+            |st| &mut st.edit_start_dir,
+        ))
+        .child(
+            text("Used for new tabs when no session cwd is restored.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        )
+}
+
+fn status_body(s: &State, k: &Kit) -> El {
+    col()
+        .key("settings-status")
+        .w_full()
+        .gap(10.0)
+        .child(section_title(k, "Footer status bar"))
+        .child(footer_switch(
+            k,
+            "Show path (CWD)",
+            s.settings.footer.show_cwd,
+            |st| {
+                st.settings.footer.show_cwd = !st.settings.footer.show_cwd;
+            },
+            "show-cwd",
+        ))
+        .child(footer_switch(
+            k,
+            "Show Git",
+            s.settings.footer.show_git,
+            |st| {
+                st.settings.footer.show_git = !st.settings.footer.show_git;
+            },
+            "show-git",
+        ))
+        .child(footer_switch(
+            k,
+            "Show OpenCode",
+            s.settings.footer.show_opencode,
+            |st| {
+                st.settings.footer.show_opencode = !st.settings.footer.show_opencode;
+            },
+            "show-opencode",
+        ))
+        .child(footer_switch(
+            k,
+            "Show CPU",
+            s.settings.footer.show_cpu,
+            |st| {
+                st.settings.footer.show_cpu = !st.settings.footer.show_cpu;
+            },
+            "show-cpu",
+        ))
+        .child(footer_switch(
+            k,
+            "Show memory",
+            s.settings.footer.show_mem,
+            |st| {
+                st.settings.footer.show_mem = !st.settings.footer.show_mem;
+            },
+            "show-mem",
+        ))
+}
+
+fn agent_body(s: &State, k: &Kit) -> El {
+    col()
+        .key("settings-agent")
+        .w_full()
+        .gap(12.0)
+        .child(section_title(k, "OpenCode"))
+        .child(
+            Switch::new(s.settings.agent.show_pane_labels)
+                .label("Show agent session titles on tabs")
+                .on_toggle(|st: &mut State| {
+                    st.settings.agent.show_pane_labels = !st.settings.agent.show_pane_labels;
+                    st.persist_settings();
+                })
+                .build(k)
+                .key("show-pane-labels"),
+        )
+        .child(
+            text("Launch with Ctrl+Shift+O or the OC buttons. Session titles refresh in the background.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        )
+}
+
+fn section_title(k: &Kit, title: &str) -> El {
+    text(title).font(FONT_SECTION).color(k.c.text_base)
+}
+
+fn labeled_input(
+    k: &Kit,
+    label: &str,
+    edit: &TextEdit,
+    placeholder: &str,
+    on_edit: impl Fn(&mut State) -> &mut TextEdit + Clone + 'static,
+) -> El {
+    Field::new()
+        .label(label)
+        .control(
+            TextInput::new(edit)
+                .label(label)
+                .placeholder(placeholder)
+                .width(None)
+                .on_edit(on_edit)
+                .build(k),
+        )
+        .build(k)
+}
+
+fn footer_switch(
+    k: &Kit,
+    label: &str,
+    checked: bool,
+    toggle: impl Fn(&mut State) + 'static,
+    key: &'static str,
+) -> El {
+    Switch::new(checked)
+        .label(label)
+        .on_toggle(move |st: &mut State| {
+            toggle(st);
+            st.persist_settings();
+        })
+        .build(k)
+        .key(key)
+}

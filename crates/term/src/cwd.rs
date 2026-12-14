@@ -335,4 +335,19 @@ mod tests {
             b.cwd
         );
     }
+
+    #[test]
+    fn sniff_osc633_e_commands() {
+        clear_pending("p633");
+        let data =
+            "pre\x1b]633;E;bun\\x20test\x07\x1b]633;P;Cwd=/tmp/proj\x07mid\x1b]633;D;0\x07post";
+        let s = sniff_cwd("p633", data);
+        assert_eq!(s.commands, vec!["bun test".to_string()]);
+        assert!(
+            s.cwd.as_deref().is_some_and(|c| c.contains("proj")),
+            "{:?}",
+            s.cwd
+        );
+        assert!(!s.cleaned.contains("\x1b]633"));
+    }
 }

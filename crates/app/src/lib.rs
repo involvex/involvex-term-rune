@@ -68,6 +68,9 @@ pub enum PaletteAction {
     ToggleOc,
     ToggleCwd,
     RunSnippet { command: String, send_enter: bool },
+    /// Write a remembered command without Enter (user edits first).
+    WriteRecentCommand(String),
+    NewTabIn(String),
     GitCheckout(String),
     OpenFind,
     OpenSnippets,
@@ -147,6 +150,7 @@ pub struct State {
     pub find_regex: bool,
     pub find_match_i: usize,
     pub find_pane_id: Option<String>,
+    pub shell_memory: session::ShellMemoryState,
     bootstrapped: bool,
     status_tick: f64,
 }
@@ -200,6 +204,7 @@ impl Default for State {
             find_regex: false,
             find_match_i: 0,
             find_pane_id: None,
+            shell_memory: session::load_shell_memory(&session::shell_memory_path()),
             bootstrapped: false,
             status_tick: -1.0,
         }
@@ -284,6 +289,10 @@ impl State {
         self.palette_open = true;
         self.palette_query = TextEdit::new("");
         self.palette_index = 0;
+        self.ingest_shell_events();
+        // Prune missing dirs when the palette opens (same as Electron listRecentDirs).
+        let _ = session::list_recent_dirs(&mut self.shell_memory);
+        self.persist_shell_memory();
         self.request_status_refresh(true);
         self.request_palette_refresh();
     }
@@ -389,6 +398,7 @@ impl State {
         self.ensure_shells();
         match action {
             PaletteAction::NewTab => self.new_tab(),
+            PaletteAction::NewTabIn(dir) => self.new_tab_in(Some(dir.as_str())),
             PaletteAction::CloseTab => self.close_tab(self.active_tab),
             PaletteAction::SplitH => self.split_focused(SplitDir::Horizontal),
             PaletteAction::SplitV => self.split_focused(SplitDir::Vertical),
@@ -416,11 +426,16 @@ impl State {
                 command,
                 send_enter,
             } => {
+                session::record_recent_command(&mut self.shell_memory, &command);
+                self.persist_shell_memory();
                 let mut bytes = command.into_bytes();
                 if send_enter {
                     bytes.push(b'\r');
                 }
                 self.write_focused(&bytes);
+            }
+            PaletteAction::WriteRecentCommand(command) => {
+                self.write_focused(command.as_bytes());
             }
             PaletteAction::OpenFind => self.open_find(),
             PaletteAction::AddSnippetTemplate(template_id) => {
@@ -561,6 +576,15 @@ impl State {
     }
 
     pub fn new_tab(&mut self) {
+        let start = if self.settings.terminal.start_dir.trim().is_empty() {
+            None
+        } else {
+            Some(self.settings.terminal.start_dir.clone())
+        };
+        self.new_tab_in(start.as_deref());
+    }
+
+    pub fn new_tab_in(&mut self, cwd: Option<&str>) {
         if self.tabs.len() >= session::MAX_TABS {
             return;
         }
@@ -571,12 +595,13 @@ impl State {
             return;
         }
         let id = new_pane_id();
-        let cwd = if self.settings.terminal.start_dir.trim().is_empty() {
-            None
-        } else {
-            Some(self.settings.terminal.start_dir.as_str())
-        };
-        let _ = self.hub.spawn(id.clone(), cwd, 80, 24, None);
+        let cwd_owned = cwd
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let _ = self
+            .hub
+            .spawn(id.clone(), cwd_owned.as_deref(), 80, 24, None);
         self.tabs.push(TabState {
             title: "Shell".into(),
             custom_title: None,
@@ -584,7 +609,7 @@ impl State {
             color: None,
             root: PaneNode::Leaf {
                 pane_id: id.clone(),
-                cwd: None,
+                cwd: cwd_owned,
                 profile_id: None,
             },
         });
@@ -592,6 +617,33 @@ impl State {
         self.focused_pane = Some(id);
         self.persist_session();
         self.request_status_refresh(false);
+    }
+
+    /// Drain OSC shell events from every live pane into `shell_memory`. Returns true if anything changed.
+    pub fn ingest_shell_events(&mut self) -> bool {
+        let mut dirty = false;
+        for id in self.hub.ids() {
+            let Some(handle) = self.hub.get(&id) else {
+                continue;
+            };
+            let (dirs, commands) = handle.drain_shell_events();
+            for dir in dirs {
+                session::record_recent_dir(&mut self.shell_memory, &dir);
+                dirty = true;
+            }
+            for cmd in commands {
+                session::record_recent_command(&mut self.shell_memory, &cmd);
+                dirty = true;
+            }
+        }
+        if dirty {
+            self.persist_shell_memory();
+        }
+        dirty
+    }
+
+    pub fn persist_shell_memory(&self) {
+        let _ = session::save_shell_memory(&session::shell_memory_path(), &self.shell_memory);
     }
 
     pub fn close_tab(&mut self, index: usize) {
@@ -775,6 +827,9 @@ fn poll_state(s: &mut State, t: f64, _tx: &mut Tx) -> bool {
         s.ensure_shells();
         changed = true;
     }
+    if s.ingest_shell_events() {
+        changed = true;
+    }
     if let Some(snap) = s.status_latest.take() {
         s.status = snap;
         if !s.status.cwd.is_empty() {
@@ -935,5 +990,30 @@ mod tests {
                 .iter()
                 .any(|c| c.id == "cmd:snippet-tpl-git-status")
         );
+    }
+
+    #[test]
+    fn palette_lists_shell_memory() {
+        let state = State {
+            bootstrapped: true,
+            shell_memory: session::ShellMemoryState {
+                version: 1,
+                recent_dirs: Vec::new(),
+                recent_commands: vec!["cargo test".into(), "git status".into()],
+            },
+            ..State::default()
+        };
+        let catalog = crate::ui::palette::catalog(&state);
+        assert!(
+            catalog
+                .iter()
+                .any(|c| c.title.starts_with("Recent: cargo test"))
+        );
+        assert!(catalog.iter().any(|c| {
+            matches!(
+                &c.action,
+                PaletteAction::WriteRecentCommand(s) if s == "cargo test"
+            )
+        }));
     }
 }

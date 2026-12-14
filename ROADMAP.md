@@ -15,16 +15,16 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 - [x] Find in terminal (Ctrl+Shift+F): live match, case/regex, next/prev, pane jump
 - [x] Snippet editor UI in Settings (add/remove, Enter, persist to settings.json)
 - [x] Palette “Add snippet: …” templates (Git, Bun, OpenCode, Docker)
+- [x] Shell memory (OSC 633 + app writes) in the palette — recent commands / dirs via `shell-memory.json`
 
 ## Later
 
-1. Shell memory (OSC 633) in the palette
-2. Single-instance argv (`sp` / `nt`) for `@involvex/term` CLI
-3. Tray, quake, Gist sync
-4. Explorer context menu + installers
-5. Selection copy ring + right-click paste polish
-6. Richer settings parity (profiles, hotkeys, theme presets, sync)
-7. Pane a11y polish + cursor overlay
+1. Single-instance argv (`sp` / `nt`) for `@involvex/term` CLI
+2. Tray, quake, Gist sync
+3. Explorer context menu + installers
+4. Selection copy ring + right-click paste polish
+5. Richer settings parity (profiles, hotkeys, theme presets, sync)
+6. Pane a11y polish + cursor overlay
 
 ## Out of scope (for now)
 

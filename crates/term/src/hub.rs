@@ -60,6 +60,10 @@ struct PaneInner {
     event_rx: Receiver<Event>,
     alive: Arc<AtomicBool>,
     reader: Option<JoinHandle<()>>,
+    /// OSC 633 E command lines pending drain into shell memory.
+    pending_commands: Vec<String>,
+    /// OSC cwd updates pending drain into shell memory.
+    pending_dirs: Vec<String>,
     /// Kept so the PTY stays open for the child lifetime.
     _master: Box<dyn MasterPty + Send>,
     _child_killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
@@ -95,6 +99,15 @@ impl PaneHandle {
         g.writer.write_all(bytes).context("pty write")?;
         g.writer.flush().ok();
         Ok(())
+    }
+
+    /// Drain OSC-sniffed cwd + command lines (newest-ish order preserved).
+    pub fn drain_shell_events(&self) -> (Vec<String>, Vec<String>) {
+        let mut g = self.inner.lock();
+        (
+            std::mem::take(&mut g.pending_dirs),
+            std::mem::take(&mut g.pending_commands),
+        )
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
@@ -142,7 +155,16 @@ impl PaneInner {
     fn advance(&mut self, bytes: &[u8], pane_id: &str) {
         let sniff = cwd::sniff_cwd(pane_id, &String::from_utf8_lossy(bytes));
         if let Some(c) = sniff.cwd {
-            self.cwd = PathBuf::from(c);
+            let next = PathBuf::from(&c);
+            if next != self.cwd {
+                self.pending_dirs.push(c.clone());
+            }
+            self.cwd = next;
+        }
+        for cmd in sniff.commands {
+            if !cmd.is_empty() {
+                self.pending_commands.push(cmd);
+            }
         }
         // Feed original bytes so VTE still sees OSC it understands; stripped path is for noise-free display.
         self.parser.advance(&mut self.term, bytes);
@@ -303,6 +325,8 @@ fn spawn_pane(
         event_rx,
         alive: alive.clone(),
         reader: None,
+        pending_commands: Vec::new(),
+        pending_dirs: Vec::new(),
         _master: pair.master,
         _child_killer: killer,
     }));

@@ -924,9 +924,11 @@ mod tests {
         assert!(!state.settings.terminal.snippets[0].send_enter);
         // Already present → hidden from palette and add returns false.
         assert!(!state.add_snippet_from_template_id("tpl-git-status"));
-        assert!(!crate::ui::palette::catalog(&state)
-            .iter()
-            .any(|c| c.id == add_id));
+        assert!(
+            !crate::ui::palette::catalog(&state)
+                .iter()
+                .any(|c| c.id == add_id)
+        );
         // Still available as Run: …
         assert!(
             crate::ui::palette::catalog(&state)

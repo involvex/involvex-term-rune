@@ -15,7 +15,11 @@ pub fn snippet_templates() -> Vec<CommandSnippet> {
         tpl("tpl-opencode", "OpenCode", "opencode"),
         tpl("tpl-docker-ps", "Docker ps", "docker ps"),
         tpl("tpl-ls-unix", "List directory (bash)", "ls -la"),
-        tpl("tpl-ls-pwsh", "List directory (PowerShell)", "Get-ChildItem"),
+        tpl(
+            "tpl-ls-pwsh",
+            "List directory (PowerShell)",
+            "Get-ChildItem",
+        ),
     ]
 }
 

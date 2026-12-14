@@ -8,6 +8,7 @@ pub mod git;
 pub mod palette;
 pub mod panes;
 pub mod settings;
+pub mod snippets;
 
 pub use agent::{
     FOOTER_LIMIT, OpencodeSession, OpencodeStatus, get_opencode_status, interrupt_bytes,
@@ -28,4 +29,8 @@ pub use panes::{
 pub use settings::{
     AppSettings, CommandSnippet, SettingsLoad, config_dir, load_settings, new_snippet_id,
     save_settings, session_path, settings_path,
+};
+pub use snippets::{
+    snippet_template_already_present, snippet_template_palette_id, snippet_templates,
+    snippet_templates_for_palette, template_to_snippet,
 };

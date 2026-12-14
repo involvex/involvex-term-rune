@@ -148,9 +148,11 @@ fn terminal_body(s: &State, k: &Kit) -> El {
         )
         .child(section_title(k, "Command snippets"))
         .child(
-            text("Appear in the command palette as “Run: …”. Written into the focused pane.")
-                .font(FONT_HINT)
-                .color(k.c.text_muted),
+            text(
+                "Appear in the command palette as “Run: …”. Written into the focused pane. Use palette “Add snippet: …” for built-in templates (Git, Bun, OpenCode, Docker).",
+            )
+            .font(FONT_HINT)
+            .color(k.c.text_muted),
         )
         .child(snippet_list(s, k))
         .child(

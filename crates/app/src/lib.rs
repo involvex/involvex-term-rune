@@ -71,6 +71,7 @@ pub enum PaletteAction {
     GitCheckout(String),
     OpenFind,
     OpenSnippets,
+    AddSnippetTemplate(String),
 }
 
 pub struct SnippetEdit {
@@ -422,6 +423,11 @@ impl State {
                 self.write_focused(&bytes);
             }
             PaletteAction::OpenFind => self.open_find(),
+            PaletteAction::AddSnippetTemplate(template_id) => {
+                if self.add_snippet_from_template_id(&template_id) {
+                    self.persist_settings();
+                }
+            }
             PaletteAction::GitCheckout(branch) => {
                 let cwd = self
                     .focused_pane_id()
@@ -507,6 +513,30 @@ impl State {
             .iter()
             .map(SnippetEdit::to_snippet)
             .collect();
+    }
+
+    /// Append a built-in template in memory (no PTY write). Caller persists. Returns false if unknown/already present.
+    pub fn add_snippet_from_template_id(&mut self, template_id: &str) -> bool {
+        let Some(template) = session::snippet_templates()
+            .into_iter()
+            .find(|t| t.id == template_id)
+        else {
+            return false;
+        };
+        if session::snippet_template_already_present(&self.settings.terminal.snippets, &template) {
+            return false;
+        }
+        let ids: std::collections::HashSet<String> = self
+            .settings
+            .terminal
+            .snippets
+            .iter()
+            .map(|s| s.id.clone())
+            .collect();
+        let snip = session::template_to_snippet(&template, &ids);
+        self.settings.terminal.snippets.push(snip.clone());
+        self.snippet_edits.push(SnippetEdit::from_snippet(&snip));
+        true
     }
 
     pub fn apply_settings_edits(&mut self) {
@@ -873,6 +903,35 @@ mod tests {
             crate::ui::palette::catalog(&rt.state)
                 .iter()
                 .any(|c| c.id == "cmd:snippets")
+        );
+    }
+
+    #[test]
+    fn palette_add_snippet_template() {
+        let mut state = State {
+            bootstrapped: true,
+            snippet_edits: Vec::new(),
+            ..State::default()
+        };
+        state.settings.terminal.snippets.clear();
+        let catalog = crate::ui::palette::catalog(&state);
+        let add_id = session::snippet_template_palette_id("tpl-git-status");
+        assert!(catalog.iter().any(|c| c.id == add_id));
+        assert!(state.add_snippet_from_template_id("tpl-git-status"));
+        assert_eq!(state.settings.terminal.snippets.len(), 1);
+        assert_eq!(state.settings.terminal.snippets[0].id, "tpl-git-status");
+        assert_eq!(state.settings.terminal.snippets[0].command, "git status");
+        assert!(!state.settings.terminal.snippets[0].send_enter);
+        // Already present → hidden from palette and add returns false.
+        assert!(!state.add_snippet_from_template_id("tpl-git-status"));
+        assert!(!crate::ui::palette::catalog(&state)
+            .iter()
+            .any(|c| c.id == add_id));
+        // Still available as Run: …
+        assert!(
+            crate::ui::palette::catalog(&state)
+                .iter()
+                .any(|c| c.id == "cmd:snippet-tpl-git-status")
         );
     }
 }

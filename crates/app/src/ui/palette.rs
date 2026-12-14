@@ -114,6 +114,15 @@ pub fn catalog(s: &State) -> Vec<PaletteItem> {
         ));
     }
 
+    for template in session::snippet_templates_for_palette(&s.settings.terminal.snippets) {
+        items.push(item(
+            &session::snippet_template_palette_id(&template.id),
+            &format!("Add snippet: {}", template.name),
+            &template.command,
+            PaletteAction::AddSnippetTemplate(template.id.clone()),
+        ));
+    }
+
     for snippet in &s.settings.terminal.snippets {
         if snippet.command.trim().is_empty() {
             continue;

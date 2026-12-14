@@ -13,9 +13,9 @@ Desktop-first MVP:
 - Footer Git status + OpenCode launch/continue into the focused pane
 - Reads/writes `~/.involvex-term/settings.json` and `session.json` (unknown keys kept)
 - In-app Settings (`⚙` or Ctrl+,): Appearance, Terminal (snippets), Status, Agent
-- Command palette (`⌘P` or Ctrl+Shift+P): tabs, splits, OpenCode, snippets, git checkout
+- Command palette (`⌘P` or Ctrl+Shift+P): tabs, splits, OpenCode, Run/Add snippets, git checkout
 
-Not yet: command palette, Store/MSIX, Explorer menu, Node plugins, tray/quake.
+Not yet: Store/MSIX, Explorer menu, Node plugins, tray/quake.
 
 ## Develop
 

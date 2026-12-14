@@ -32,11 +32,12 @@
 
 ## Current work
 
-- See `ROADMAP.md`. Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P) including “Add snippet: …” templates; find (`⌘F` / Ctrl+Shift+F); snippet editor (Settings → Terminal). Git/OpenCode status and palette branches refresh on `Latest` + `poll`.
+- See `ROADMAP.md`. Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P) including “Add snippet: …” templates + shell memory (`Recent:` / `New tab in …` from OSC 633 / `shell-memory.json`); find (`⌘F` / Ctrl+Shift+F); snippet editor (Settings → Terminal). Git/OpenCode status and palette branches refresh on `Latest` + `poll`.
 
 ## Learned preferences
 
 ## Learned workspace facts
 
 - Product settings/session share `~/.involvex-term/` with the Electron app during overlap.
+- Shell memory lives at `~/.involvex-term/shell-memory.json` (recent dirs/commands; clipboard ring still Later).
 - VTE is `alacritty_terminal` 0.25; PTY is `portable-pty` 0.9 (ConPTY on Windows).

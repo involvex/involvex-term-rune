@@ -157,6 +157,43 @@ pub fn catalog(s: &State) -> Vec<PaletteItem> {
         ));
     }
 
+    for (i, dir) in s
+        .shell_memory
+        .recent_dirs
+        .iter()
+        .take(session::PALETTE_RECENT_DIRS)
+        .enumerate()
+    {
+        items.push(item(
+            &format!("cmd:recent-dir-{i}-{dir}"),
+            &format!("New tab in {dir}"),
+            "recent",
+            PaletteAction::NewTabIn(dir.clone()),
+        ));
+    }
+
+    for (i, cmd) in s
+        .shell_memory
+        .recent_commands
+        .iter()
+        .take(session::PALETTE_RECENT_CMDS)
+        .enumerate()
+    {
+        let title = if cmd.chars().count() > 64 {
+            let truncated: String = cmd.chars().take(63).collect();
+            format!("Recent: {truncated}…")
+        } else {
+            format!("Recent: {cmd}")
+        };
+        let id_slug: String = cmd.chars().take(40).collect();
+        items.push(item(
+            &format!("cmd:recent-cmd-{i}-{id_slug}"),
+            &title,
+            "no Enter",
+            PaletteAction::WriteRecentCommand(cmd.clone()),
+        ));
+    }
+
     for branch in &s.palette_branches {
         let hint = if s.status.git_line.split('*').next().unwrap_or("").trim() == branch.as_str() {
             "current"

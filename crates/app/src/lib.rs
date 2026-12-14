@@ -67,7 +67,10 @@ pub enum PaletteAction {
     ToggleGit,
     ToggleOc,
     ToggleCwd,
-    RunSnippet { command: String, send_enter: bool },
+    RunSnippet {
+        command: String,
+        send_enter: bool,
+    },
     /// Write a remembered command without Enter (user edits first).
     WriteRecentCommand(String),
     NewTabIn(String),

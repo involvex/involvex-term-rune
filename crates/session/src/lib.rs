@@ -32,9 +32,9 @@ pub use settings::{
     save_settings, session_path, settings_path,
 };
 pub use shell_memory::{
-    PALETTE_RECENT_CMDS, PALETTE_RECENT_DIRS, RECENT_COMMANDS_CAP, RECENT_DIRS_CAP, ShellMemoryState,
-    list_recent_commands, list_recent_dirs, load_shell_memory, record_recent_command,
-    record_recent_dir, save_shell_memory, shell_memory_path,
+    PALETTE_RECENT_CMDS, PALETTE_RECENT_DIRS, RECENT_COMMANDS_CAP, RECENT_DIRS_CAP,
+    ShellMemoryState, list_recent_commands, list_recent_dirs, load_shell_memory,
+    record_recent_command, record_recent_dir, save_shell_memory, shell_memory_path,
 };
 pub use snippets::{
     snippet_template_already_present, snippet_template_palette_id, snippet_templates,

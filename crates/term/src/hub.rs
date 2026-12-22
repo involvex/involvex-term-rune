@@ -65,8 +65,10 @@ struct PaneInner {
     /// OSC cwd updates pending drain into shell memory.
     pending_dirs: Vec<String>,
     /// Kept so the PTY stays open for the child lifetime.
-    _master: Box<dyn MasterPty + Send>,
-    _child_killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
+    master: Option<Box<dyn MasterPty + Send>>,
+    child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
+    child_killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
+    pid: Option<u32>,
 }
 
 pub struct PaneHandle {
@@ -117,7 +119,10 @@ impl PaneHandle {
         let geom = TermGeom::new(cols as usize, rows as usize);
         g.geom = geom;
         g.term.resize(geom);
-        g._master
+        let Some(master) = g.master.as_mut() else {
+            bail!("pty already closed");
+        };
+        master
             .resize(PtySize {
                 rows,
                 cols,
@@ -129,12 +134,44 @@ impl PaneHandle {
         Ok(())
     }
 
+    pub fn process_id(&self) -> Option<u32> {
+        self.inner.lock().pid
+    }
+
     pub fn kill(&self) {
-        let mut g = self.inner.lock();
-        g.alive.store(false, Ordering::Release);
-        let _ = g._child_killer.kill();
+        let reader = {
+            let mut g = self.inner.lock();
+            g.alive.store(false, Ordering::Release);
+            let _ = g.child_killer.kill();
+            // Drop the master so a blocked reader returns and the ConPTY child can exit.
+            g.master.take();
+            g.reader.take()
+        };
+        if let Some(reader) = reader {
+            let _ = reader.join();
+        }
+        let child = {
+            let mut g = self.inner.lock();
+            g.pid = None;
+            g.child.take()
+        };
+        if let Some(mut child) = child {
+            wait_child(&mut *child);
+        }
         clear_pending(self.id.as_str());
     }
+}
+
+fn wait_child(child: &mut dyn portable_pty::Child) {
+    for _ in 0..50 {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 impl PaneInner {
@@ -253,6 +290,13 @@ impl TermHub {
         Ok(arc)
     }
 
+    /// Spawn using the built-in `cmd` profile on Windows so shutdown tests stay fast.
+    #[cfg(test)]
+    pub fn spawn_test_shell(&self, id: impl Into<String>) -> Result<Arc<PaneHandle>> {
+        let profile = if cfg!(windows) { Some("cmd") } else { None };
+        self.spawn(id, None, 80, 24, profile)
+    }
+
     pub fn kill(&self, id: &str) {
         if let Some(p) = self.panes.lock().remove(id) {
             p.kill();
@@ -264,6 +308,12 @@ impl TermHub {
         for (_, p) in panes.drain() {
             p.kill();
         }
+    }
+}
+
+impl Drop for TermHub {
+    fn drop(&mut self) {
+        self.kill_all();
     }
 }
 
@@ -297,6 +347,7 @@ fn spawn_pane(
         .slave
         .spawn_command(cmd)
         .with_context(|| format!("spawn {}", resolved.shell.display()))?;
+    let pid = child.process_id();
     let killer = child.clone_killer();
 
     let mut reader = pair.master.try_clone_reader().context("clone pty reader")?;
@@ -327,8 +378,10 @@ fn spawn_pane(
         reader: None,
         pending_commands: Vec::new(),
         pending_dirs: Vec::new(),
-        _master: pair.master,
-        _child_killer: killer,
+        master: Some(pair.master),
+        child: Some(child),
+        child_killer: killer,
+        pid,
     }));
 
     let reader_inner = inner.clone();
@@ -371,8 +424,6 @@ fn spawn_pane(
 
     // Drop slave so the child owns the other end.
     drop(pair.slave);
-    // Keep child handle alive via killer only; wait is optional.
-    drop(child);
 
     Ok(PaneHandle { id, inner, rev })
 }
@@ -381,9 +432,57 @@ fn spawn_pane(
 mod tests {
     use super::*;
 
+    fn pid_alive(pid: u32) -> bool {
+        #[cfg(windows)]
+        {
+            let output = std::process::Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+                .output()
+                .expect("tasklist");
+            let text = String::from_utf8_lossy(&output.stdout);
+            text.lines()
+                .any(|line| line.split_whitespace().any(|tok| tok == pid.to_string()))
+        }
+        #[cfg(not(windows))]
+        {
+            std::path::Path::new(&format!("/proc/{pid}")).exists()
+        }
+    }
+
+    fn wait_until_dead(pid: u32) {
+        for _ in 0..50 {
+            if !pid_alive(pid) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        panic!("process {pid} still alive after shutdown");
+    }
+
     #[test]
     fn hub_starts_empty() {
         let hub = TermHub::new();
         assert_eq!(hub.count(), 0);
+    }
+
+    #[test]
+    fn kill_reaps_child_process() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("kill-one").expect("spawn test shell");
+        let pid = pane.process_id().expect("child pid");
+        assert!(pid_alive(pid), "child {pid} should be running");
+        hub.kill("kill-one");
+        wait_until_dead(pid);
+        assert_eq!(hub.count(), 0);
+    }
+
+    #[test]
+    fn drop_hub_reaps_all_children() {
+        let pid = {
+            let hub = TermHub::new();
+            let pane = hub.spawn_test_shell("drop-hub").expect("spawn test shell");
+            pane.process_id().expect("child pid")
+        };
+        wait_until_dead(pid);
     }
 }

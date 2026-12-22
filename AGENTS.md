@@ -46,3 +46,4 @@
 - Shell memory lives at `~/.involvex-term/shell-memory.json` (recent dirs/commands; clipboard ring still Later).
 - VTE is `alacritty_terminal` 0.25; PTY is `portable-pty` 0.9 (ConPTY on Windows).
 - Panic/crash logs go to `~/.involvex-term/logs/crash-<millis>.log`.
+- Closing the window drops `TermHub`, which kills ConPTY children, joins reader threads, and waits.

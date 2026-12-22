@@ -4,6 +4,7 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 ## Now
 
+- [ ] Phase 0: pin docs, reproducible CI, crash log, ConPTY shutdown, schema versions (`docs/ROADMAP.md`)
 - [x] Desktop kit scaffold (`create-rune-app`)
 - [x] PTY spike (portable-pty + alacritty_terminal, resize, keyboard)
 - [x] Tabs + binary-tree splits with budgets

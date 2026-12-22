@@ -17,12 +17,23 @@ Desktop-first MVP:
 
 Not yet: Store/MSIX, Explorer menu, Node plugins, tray/quake.
 
+## Rune pin
+
+Rune is pre-release. This repo pins `rune`, `rune-kit`, `rune-theme-opencode`, and every `[patch.crates-io]` entry to one git URL and rev:
+
+- URL: `https://github.com/anomalyco/rune`
+- Rev: `cfb58d28f7ac4e3633835bc3104ff0ae0c290b81`
+
+Do not bump a single crate. Change every `rev` together, refresh the patch list from that revision's root `Cargo.toml`, then run `rune check --pins-only` and `pwsh -File scripts/check-rune-pins.ps1`.
+
 ## Develop
 
 ```powershell
+rune check --pins-only
+pwsh -File scripts/check-rune-pins.ps1
 rune check
 rune dev
-cargo test -p term -p session -p app
+cargo test -p term -p session -p app --locked
 ```
 
 ## Layout

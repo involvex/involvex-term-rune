@@ -4,7 +4,9 @@
 
 - `rune dev` — desktop hot reload / watch-and-restart
 - `rune check` — verify pins and `cargo check`
-- `cargo test -p term -p session -p app` — unit + headless shell tests
+- `rune check --pins-only` — fail if rune URL/rev pins drift
+- `pwsh -File scripts/check-rune-pins.ps1` — same pin check without the rune CLI
+- `cargo test -p term -p session -p app --locked` — unit + headless shell tests
 - `cargo run -p desktop` — run without hot patch
 
 ## Layout
@@ -17,7 +19,7 @@
 
 ## Conventions
 
-- Keep `rune`, `rune-kit`, `rune-theme-opencode`, and every `[patch.crates-io]` entry on one URL + rev.
+- Keep `rune`, `rune-kit`, `rune-theme-opencode`, and every `[patch.crates-io]` entry on one URL + rev (`https://github.com/anomalyco/rune` @ `cfb58d28f7ac4e3633835bc3104ff0ae0c290b81`). Bump every `rev` together; see `docs/ROADMAP.md`.
 - Prefer `rune_theme_opencode::kit` semantic colors for chrome; terminal grid uses settings theme (`#1e1e1e` / `#cccccc`).
 - Pad with `Cx::safe_area()` and `Cx::keyboard_inset()`.
 - Never `pty.write` shell init into a live session — inject OSC hooks via spawn args.
@@ -32,7 +34,7 @@
 
 ## Current work
 
-- See `ROADMAP.md`. Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P) including “Add snippet: …” templates + shell memory (`Recent:` / `New tab in …` from OSC 633 / `shell-memory.json`); find (`⌘F` / Ctrl+Shift+F); snippet editor (Settings → Terminal). Git/OpenCode status and palette branches refresh on `Latest` + `poll`.
+- Phase 0 (see `docs/ROADMAP.md`): pin docs, CI, crash log, ConPTY shutdown, schema versions. Phase 1 is audit-only (`docs/AUDIT-phase1.md`). Existing chrome: Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P); find (`⌘F` / Ctrl+Shift+F); snippet editor. Ctrl+L / Ctrl+G / Ctrl+P / Tab stay with the shell.
 
 ## Learned preferences
 

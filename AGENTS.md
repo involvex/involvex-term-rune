@@ -30,13 +30,14 @@
 ## Gotchas
 
 - On Windows, stock `dx` often falls back to watch-and-restart; `RUNE_DX` can point at a patched binary.
+- `rune check --pins-only` uses the installed CLI's own Rune tree. If the CLI is newer than the repo pin, it can false-fail on `[patch.crates-io]`. Trust `scripts/check-rune-pins.ps1` plus the pinned rev's root `Cargo.toml`.
 - Prefer shared `CARGO_TARGET_DIR`; avoid `[build] target-dir` in `.cargo/config.toml`.
 - Pane budgets: 10 tabs / 20 panes / 6 per tab / hard cap 24 live PTYs.
 - Adding fields on `State` restarts under `rune dev`; keep grid data behind `Arc` handles.
 
 ## Current work
 
-- Phase 0 (see `docs/ROADMAP.md`): pin docs, CI, crash log, ConPTY shutdown, schema versions. Phase 1 is audit-only (`docs/AUDIT-phase1.md`). Existing chrome: Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P); find (`⌘F` / Ctrl+Shift+F); snippet editor. Ctrl+L / Ctrl+G / Ctrl+P / Tab stay with the shell.
+- Phase 0 is in (`docs/ROADMAP.md`). Phase 1 is audit-only (`docs/AUDIT-phase1.md`); do not rebuild Feel/Rendering until that phase starts. Existing chrome: Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P); find (`⌘F` / Ctrl+Shift+F); snippet editor. Ctrl+L / Ctrl+G / Ctrl+P / Tab stay with the shell.
 
 ## Learned preferences
 

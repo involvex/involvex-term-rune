@@ -13,9 +13,9 @@ Die volle Phasenliste liegt in der Produkt-Roadmap. Diese Datei ist der Repo-Sta
 
 ## Phase 0 — Basis härten
 
-- [ ] Rune-Revision pinnen, Build reproduzierbar (CI: build + clippy + test)
-- [ ] Panic-/Crash-Logging, sauberes Beenden aller ConPTY-Prozesse
-- [ ] Settings/Session-Schema versionieren, Migration alter Dateien
+- [x] Rune-Revision pinnen, Build reproduzierbar (CI: build + clippy + test)
+- [x] Panic-/Crash-Logging, sauberes Beenden aller ConPTY-Prozesse
+- [x] Settings/Session-Schema versionieren, Migration alter Dateien
 
 Akzeptanz: Clean Build auf frischer Maschine, kein Zombie-pwsh nach Schließen.
 

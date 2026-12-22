@@ -485,4 +485,16 @@ mod tests {
         };
         wait_until_dead(pid);
     }
+
+    #[test]
+    fn drop_hub_reaps_default_shell() {
+        let pid = {
+            let hub = TermHub::new();
+            let pane = hub
+                .spawn("drop-default", None, 80, 24, None)
+                .expect("spawn default shell");
+            pane.process_id().expect("child pid")
+        };
+        wait_until_dead(pid);
+    }
 }

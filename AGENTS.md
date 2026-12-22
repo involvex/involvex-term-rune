@@ -7,6 +7,8 @@
 - `rune check --pins-only` — fail if rune URL/rev pins drift
 - `pwsh -File scripts/check-rune-pins.ps1` — same pin check without the rune CLI
 - `cargo test -p term -p session -p app --locked` — unit + headless shell tests
+- `cargo build --workspace --locked` — reproducible workspace build
+- `cargo clippy --workspace --locked -- -D warnings` — CI lint gate
 - `cargo run -p desktop` — run without hot patch
 
 ## Layout

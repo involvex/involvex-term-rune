@@ -33,6 +33,8 @@ rune check --pins-only
 pwsh -File scripts/check-rune-pins.ps1
 rune check
 rune dev
+cargo build --workspace --locked
+cargo clippy --workspace --locked -- -D warnings
 cargo test -p term -p session -p app --locked
 ```
 

@@ -3,15 +3,14 @@
 mod ui;
 mod view;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rune::{AppSpec, Latest, TextEdit, Tx, Waker};
 use session::{
     AppSettings, CommandSnippet, PaneNode, Place, SessionState, SplitDir, TabState, can_add_pane,
-    first_leaf_id, load_settings, new_pane_id, new_snippet_id, remove_leaf, save_settings,
-    session_path, settings_path, split_leaf,
+    first_leaf_id, load_session, load_settings, new_pane_id, new_snippet_id, remove_leaf,
+    save_session, save_settings, session_path, settings_path, split_leaf,
 };
 
 use crate::ui::find::HitSet;
@@ -735,16 +734,10 @@ impl State {
 
     pub fn persist_session(&self) {
         let state = SessionState {
-            version: 1,
+            version: session::SESSION_SCHEMA_VERSION,
             tabs: self.tabs.clone(),
         };
-        let path = session_path();
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Ok(text) = serde_json::to_string_pretty(&state) {
-            let _ = std::fs::write(path, text);
-        }
+        let _ = save_session(&session_path(), &state);
     }
 
     pub fn persist_settings(&self) {
@@ -810,13 +803,6 @@ impl State {
             self.status_latest.request_if_changed(&key, move |_| work());
         }
     }
-}
-
-fn load_session(path: &PathBuf) -> SessionState {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return SessionState::default();
-    };
-    serde_json::from_str(&text).unwrap_or_default()
 }
 
 fn setup_state(s: &mut State, waker: Waker) {

@@ -53,7 +53,9 @@ pub fn load_shell_memory(path: &Path) -> ShellMemoryState {
             ..Default::default()
         };
     };
-    raw.version = 1;
+    if raw.version < 1 {
+        raw.version = 1;
+    }
     raw.recent_dirs = raw
         .recent_dirs
         .into_iter()
@@ -205,5 +207,18 @@ mod tests {
         record_recent_command(&mut s, "\r\n");
         record_recent_command(&mut s, "  ");
         assert!(list_recent_commands(&s).is_empty());
+    }
+
+    #[test]
+    fn missing_version_migrates_to_v1() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("shell-memory.json");
+        fs::write(&path, r#"{"recentCommands":["git status"]}"#).unwrap();
+        let loaded = load_shell_memory(&path);
+        assert_eq!(loaded.version, 1);
+        assert_eq!(loaded.recent_commands, vec!["git status".to_string()]);
+        save_shell_memory(&path, &loaded).unwrap();
+        let again = load_shell_memory(&path);
+        assert_eq!(again.version, 1);
     }
 }

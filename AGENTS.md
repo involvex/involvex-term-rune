@@ -25,7 +25,7 @@
 - Prefer `rune_theme_opencode::kit` semantic colors for chrome; terminal grid uses settings theme (`#1e1e1e` / `#cccccc`).
 - Pad with `Cx::safe_area()` and `Cx::keyboard_inset()`.
 - Never `pty.write` shell init into a live session — inject OSC hooks via spawn args.
-- Settings live at `~/.involvex-term/settings.json` (unknown keys preserved on write).
+- Settings live at `~/.involvex-term/settings.json` (unknown keys preserved on write). `schemaVersion` / session `version` 1; missing versions migrate on load.
 
 ## Gotchas
 

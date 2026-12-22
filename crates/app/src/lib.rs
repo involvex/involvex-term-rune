@@ -849,7 +849,7 @@ pub fn desktop_spec() -> AppSpec<State> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime};
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     #[test]
     fn shell_renders_chrome() {
@@ -1004,5 +1004,55 @@ mod tests {
                 PaletteAction::WriteRecentCommand(s) if s == "cargo test"
             )
         }));
+    }
+
+    fn ctrl() -> Mods {
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::NONE
+        }
+    }
+
+    fn send(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn shell_reserved_keys_are_not_chrome_shortcuts() {
+        let state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+
+        for c in ['l', 'g', 'p'] {
+            send(&mut rt, Key::Command(c), ctrl());
+            assert!(!rt.state.palette_open, "Ctrl+{c} must stay with the shell");
+            assert!(!rt.state.find_open);
+            assert!(!rt.state.settings_open);
+        }
+
+        send(&mut rt, Key::Tab, Mods::NONE);
+        assert!(!rt.state.palette_open);
+        assert!(!rt.state.find_open);
+        assert!(!rt.state.settings_open);
+
+        send(
+            &mut rt,
+            Key::Command('p'),
+            Mods {
+                shift: true,
+                cmd: true,
+                ctrl: true,
+                ..Mods::NONE
+            },
+        );
+        assert!(
+            rt.state.palette_open,
+            "Ctrl+Shift+P remains the palette shortcut"
+        );
     }
 }

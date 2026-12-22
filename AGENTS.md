@@ -40,6 +40,8 @@
 
 ## Learned preferences
 
+- Ctrl+L, Ctrl+G, Ctrl+P, and Tab belong to the shell (PSReadLine). Do not bind them in terminal chrome. Palette is Ctrl+Shift+P.
+
 ## Learned workspace facts
 
 - Product settings/session share `~/.involvex-term/` with the Electron app during overlap.

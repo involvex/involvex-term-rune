@@ -14,6 +14,7 @@ Desktop-first MVP:
 - Reads/writes `~/.involvex-term/settings.json` and `session.json` (unknown keys kept)
 - In-app Settings (`⚙` or Ctrl+,): Appearance, Terminal (snippets), Status, Agent
 - Command palette (`⌘P` or Ctrl+Shift+P): tabs, splits, OpenCode, Run/Add snippets, recent commands/dirs (OSC 633), git checkout
+- Panic/crash logs in `~/.involvex-term/logs/`
 
 Not yet: Store/MSIX, Explorer menu, Node plugins, tray/quake.
 

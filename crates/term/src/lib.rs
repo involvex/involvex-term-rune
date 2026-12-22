@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod crash;
 pub mod cwd;
 pub mod find;
 pub mod hub;

@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod cli;
+pub mod crash;
 pub mod git;
 pub mod palette;
 pub mod panes;
@@ -16,6 +17,10 @@ pub use agent::{
     launch_command, opencode_available,
 };
 pub use cli::{CliCommand, SplitDirection, parse_cli_args};
+pub use crash::{
+    crash_log_name, format_crash_report, install_panic_hook, log_current_panic, logs_dir,
+    write_crash_report,
+};
 pub use git::{
     GitStatus, find_repo_root, get_git_status, get_remote_url, git_action, list_local_branches,
 };

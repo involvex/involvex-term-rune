@@ -338,23 +338,29 @@ fn spawn_pane(
     let reader = thread::Builder::new()
         .name(format!("pty-{}", id.0))
         .spawn(move || {
-            let mut buf = [0u8; 64 * 1024];
-            while reader_alive.load(Ordering::Acquire) {
-                match reader.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        let mut g = reader_inner.lock();
-                        g.advance(&buf[..n], &reader_id);
-                        reader_rev.store(g.revision, Ordering::Release);
+            let panic_label = format!("pty-{}", reader_id);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut buf = [0u8; 64 * 1024];
+                while reader_alive.load(Ordering::Acquire) {
+                    match reader.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            let mut g = reader_inner.lock();
+                            g.advance(&buf[..n], &reader_id);
+                            reader_rev.store(g.revision, Ordering::Release);
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(4));
+                        }
+                        Err(_) => break,
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(4));
-                    }
-                    Err(_) => break,
                 }
+                reader_alive.store(false, Ordering::Release);
+            }));
+            if let Err(payload) = result {
+                crate::crash::log_thread_panic(&panic_label, payload);
             }
-            reader_alive.store(false, Ordering::Release);
         })
         .context("spawn reader thread")?;
 

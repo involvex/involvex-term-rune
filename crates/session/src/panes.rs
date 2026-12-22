@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static PANE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -358,10 +360,46 @@ pub struct TabState {
     pub root: PaneNode,
 }
 
+pub const SESSION_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionState {
+    #[serde(default)]
     pub version: u32,
+    #[serde(default)]
     pub tabs: Vec<TabState>,
+}
+
+pub fn migrate_session(state: &mut SessionState) {
+    if state.version < SESSION_SCHEMA_VERSION {
+        state.version = SESSION_SCHEMA_VERSION;
+    }
+    if state.tabs.is_empty() {
+        *state = SessionState::default();
+    }
+}
+
+pub fn load_session(path: &Path) -> SessionState {
+    let Ok(text) = fs::read_to_string(path) else {
+        return SessionState::default();
+    };
+    match serde_json::from_str::<SessionState>(&text) {
+        Ok(mut state) => {
+            migrate_session(&mut state);
+            state
+        }
+        Err(_) => SessionState::default(),
+    }
+}
+
+pub fn save_session(path: &Path, state: &SessionState) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut out = state.clone();
+    migrate_session(&mut out);
+    let text = serde_json::to_string_pretty(&out)?;
+    fs::write(path, text)
 }
 
 impl Default for SessionState {
@@ -450,5 +488,31 @@ mod tests {
         let back: SessionState = serde_json::from_str(&j).unwrap();
         assert_eq!(back.version, 1);
         assert_eq!(back.tabs.len(), 1);
+    }
+
+    #[test]
+    fn missing_session_version_keeps_tabs() {
+        let json = r#"{"tabs":[{"title":"Shell","root":{"kind":"leaf","paneId":"p1"}}]}"#;
+        let mut state: SessionState = serde_json::from_str(json).unwrap();
+        assert_eq!(state.version, 0);
+        assert_eq!(state.tabs.len(), 1);
+        migrate_session(&mut state);
+        assert_eq!(state.version, SESSION_SCHEMA_VERSION);
+        assert_eq!(state.tabs[0].root, PaneNode::leaf("p1"));
+    }
+
+    #[test]
+    fn load_session_migrates_file_without_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        fs::write(
+            &path,
+            r#"{"tabs":[{"title":"Shell","root":{"kind":"leaf","paneId":"keep-me"}}]}"#,
+        )
+        .unwrap();
+        let loaded = load_session(&path);
+        assert_eq!(loaded.version, SESSION_SCHEMA_VERSION);
+        assert_eq!(loaded.tabs.len(), 1);
+        assert_eq!(first_leaf_id(&loaded.tabs[0].root), "keep-me");
     }
 }

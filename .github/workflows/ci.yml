@@ -14,8 +14,8 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  test:
-    name: Unit tests (Linux)
+  test-linux:
+    name: Build, clippy, test (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,24 +26,46 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Rune pins
+        shell: pwsh
+        run: ./scripts/check-rune-pins.ps1
+
       - name: Format
         run: cargo fmt --all -- --check
 
+      - name: Build
+        run: cargo build --workspace --locked
+
       - name: Clippy
-        run: cargo clippy -p term -p session -p app -p desktop -- -D warnings
+        run: cargo clippy --workspace --locked -- -D warnings
 
       - name: Test
-        run: cargo test -p term -p session -p app --lib --locked
+        run: cargo test -p term -p session -p app --locked
 
-  check-windows:
-    name: Build desktop (Windows)
+  test-windows:
+    name: Build, clippy, test (Windows)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: cargo check
-        run: cargo check -p desktop --locked
+      - name: Rune pins
+        shell: pwsh
+        run: ./scripts/check-rune-pins.ps1
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Build
+        run: cargo build --workspace --locked
+
+      - name: Clippy
+        run: cargo clippy --workspace --locked -- -D warnings
+
+      - name: Test
+        run: cargo test -p term -p session -p app --locked

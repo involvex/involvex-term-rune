@@ -15,3 +15,4 @@ hot = ["app/hot"]
 [dependencies]
 app = { path = "../app" }
 rune = { workspace = true }
+session = { path = "../session" }

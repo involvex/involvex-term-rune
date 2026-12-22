@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod cli;
+pub mod crash;
 pub mod git;
 pub mod palette;
 pub mod panes;
@@ -16,6 +17,10 @@ pub use agent::{
     launch_command, opencode_available,
 };
 pub use cli::{CliCommand, SplitDirection, parse_cli_args};
+pub use crash::{
+    crash_log_name, format_crash_report, install_panic_hook, log_current_panic, logs_dir,
+    write_crash_report,
+};
 pub use git::{
     GitStatus, find_repo_root, get_git_status, get_remote_url, git_action, list_local_branches,
 };
@@ -23,13 +28,14 @@ pub use palette::{
     filter_commands, load_palette_mru, palette_mru_path, remember_palette_command, score_fuzzy,
 };
 pub use panes::{
-    MAX_PANES_PER_TAB, MAX_TABS, MAX_TOTAL_PANES, PaneNode, Place, SessionState, SplitDir,
-    TabState, can_add_pane, collect_leaves, count_leaves, first_leaf_id, layout_panes, new_pane_id,
-    new_split_id, normalize_pane_tree, remove_leaf, split_leaf, total_panes, update_split_ratio,
+    MAX_PANES_PER_TAB, MAX_TABS, MAX_TOTAL_PANES, PaneNode, Place, SESSION_SCHEMA_VERSION,
+    SessionState, SplitDir, TabState, can_add_pane, collect_leaves, count_leaves, first_leaf_id,
+    layout_panes, load_session, migrate_session, new_pane_id, new_split_id, normalize_pane_tree,
+    remove_leaf, save_session, split_leaf, total_panes, update_split_ratio,
 };
 pub use settings::{
-    AppSettings, CommandSnippet, SettingsLoad, config_dir, load_settings, new_snippet_id,
-    save_settings, session_path, settings_path,
+    AppSettings, CommandSnippet, SETTINGS_SCHEMA_VERSION, SettingsLoad, config_dir, load_settings,
+    migrate_settings, new_snippet_id, save_settings, session_path, settings_path,
 };
 pub use shell_memory::{
     PALETTE_RECENT_CMDS, PALETTE_RECENT_DIRS, RECENT_COMMANDS_CAP, RECENT_DIRS_CAP,

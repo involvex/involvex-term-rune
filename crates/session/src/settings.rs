@@ -230,8 +230,12 @@ impl Default for StartupSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppSettings {
+    #[serde(default, rename = "schemaVersion")]
+    pub schema_version: u32,
     #[serde(default)]
     pub theme: ThemeSettings,
     #[serde(default)]
@@ -244,6 +248,26 @@ pub struct AppSettings {
     pub agent: AgentSettings,
     #[serde(default)]
     pub startup: StartupSettings,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            schema_version: SETTINGS_SCHEMA_VERSION,
+            theme: ThemeSettings::default(),
+            footer: FooterSettings::default(),
+            tabs: TabsSettings::default(),
+            terminal: TerminalSettings::default(),
+            agent: AgentSettings::default(),
+            startup: StartupSettings::default(),
+        }
+    }
+}
+
+pub fn migrate_settings(settings: &mut AppSettings) {
+    if settings.schema_version < SETTINGS_SCHEMA_VERSION {
+        settings.schema_version = SETTINGS_SCHEMA_VERSION;
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -292,7 +316,7 @@ pub fn load_settings(path: &Path) -> SettingsLoad {
     };
     let raw = value.as_object().cloned().unwrap_or_default();
     let mut rejected = Vec::new();
-    let settings = match serde_json::from_value::<AppSettings>(value.clone()) {
+    let mut settings = match serde_json::from_value::<AppSettings>(value.clone()) {
         Ok(s) => s,
         Err(e) => {
             rejected.push(format!("parse: {e}"));
@@ -343,6 +367,7 @@ pub fn load_settings(path: &Path) -> SettingsLoad {
             s
         }
     };
+    migrate_settings(&mut settings);
     SettingsLoad {
         settings,
         raw,
@@ -419,5 +444,26 @@ mod tests {
         let b = new_snippet_id();
         assert_ne!(a, b);
         assert!(a.starts_with("snip-"));
+    }
+
+    #[test]
+    fn missing_schema_version_migrates_to_v1() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(
+            &path,
+            r##"{"theme":{"bg":"#111111","fg":"#eeeeee","fontSize":16},"customThing":{"a":1}}"##,
+        )
+        .unwrap();
+        let loaded = load_settings(&path);
+        assert_eq!(loaded.settings.schema_version, SETTINGS_SCHEMA_VERSION);
+        assert_eq!(loaded.settings.theme.bg, "#111111");
+        assert!(loaded.raw.contains_key("customThing"));
+        save_settings(&path, &loaded.settings, &loaded.raw).unwrap();
+        let again = fs::read_to_string(&path).unwrap();
+        assert!(again.contains("schemaVersion"));
+        assert!(again.contains("customThing"));
+        let reloaded = load_settings(&path);
+        assert_eq!(reloaded.settings.schema_version, SETTINGS_SCHEMA_VERSION);
     }
 }

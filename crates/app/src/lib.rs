@@ -155,6 +155,28 @@ pub struct State {
     pub shell_memory: session::ShellMemoryState,
     bootstrapped: bool,
     status_tick: f64,
+    pub pane_revision: u64,
+    pub cursor_blink_on: bool,
+    cursor_blink_tick: f64,
+    pub term_menu: Option<TermMenu>,
+    pub split_drag: Option<SplitDrag>,
+    pub split_sizes: std::collections::HashMap<String, (f32, f32)>,
+    pub pane_pixels: std::collections::HashMap<String, (f32, f32)>,
+    pub pane_focus_pending: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TermMenu {
+    pub pane_id: String,
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct SplitDrag {
+    pub split_id: String,
+    pub start_ratio: f64,
+    pub vertical: bool,
 }
 
 impl Default for State {
@@ -209,6 +231,14 @@ impl Default for State {
             shell_memory: session::load_shell_memory(&session::shell_memory_path()),
             bootstrapped: false,
             status_tick: -1.0,
+            pane_revision: 0,
+            cursor_blink_on: true,
+            cursor_blink_tick: 0.0,
+            term_menu: None,
+            split_drag: None,
+            split_sizes: std::collections::HashMap::new(),
+            pane_pixels: std::collections::HashMap::new(),
+            pane_focus_pending: true,
         }
     }
 }
@@ -219,6 +249,7 @@ impl State {
             return;
         }
         self.bootstrapped = true;
+        self.hub.set_scrollback(self.settings.terminal.scrollback);
         let start = if self.settings.terminal.start_dir.trim().is_empty() {
             None
         } else {
@@ -251,7 +282,19 @@ impl State {
         {
             self.git_cwd = p.cwd().display().to_string();
         }
+        self.apply_pane_sizes();
         self.request_status_refresh(true);
+    }
+
+    pub fn apply_pane_sizes(&mut self) {
+        let (cw, ch) = crate::ui::grid::cell_size(self.settings.theme.font_size);
+        for (id, (w, h)) in &self.pane_pixels {
+            let cols = ((w / cw).floor() as u16).max(1);
+            let rows = ((h / ch).floor() as u16).max(1);
+            if let Some(handle) = self.hub.get(id) {
+                let _ = handle.resize(cols, rows);
+            }
+        }
     }
 
     pub fn focused_pane_id(&self) -> Option<String> {
@@ -807,16 +850,43 @@ impl State {
 
 fn setup_state(s: &mut State, waker: Waker) {
     s.status_latest.set_waker(waker.clone());
-    s.palette_latest.set_waker(waker);
+    s.palette_latest.set_waker(waker.clone());
+    s.hub.set_waker(waker);
 }
 
-fn poll_state(s: &mut State, t: f64, _tx: &mut Tx) -> bool {
+fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     if !s.bootstrapped {
         s.ensure_shells();
         changed = true;
     }
+    if s.pane_focus_pending
+        && !s.settings_open
+        && !s.palette_open
+        && !s.find_open
+        && let Some(id) = s.focused_pane_id()
+    {
+        tx.focus(format!("pane-{id}"), false);
+        s.pane_focus_pending = false;
+        changed = true;
+    }
     if s.ingest_shell_events() {
+        changed = true;
+    }
+    s.apply_pane_sizes();
+    let rev = s.hub.revision_signature();
+    if rev != s.pane_revision {
+        s.pane_revision = rev;
+        changed = true;
+    }
+    if s.settings.terminal.cursor_blink {
+        if t - s.cursor_blink_tick >= 0.53 {
+            s.cursor_blink_tick = t;
+            s.cursor_blink_on = !s.cursor_blink_on;
+            changed = true;
+        }
+    } else if !s.cursor_blink_on {
+        s.cursor_blink_on = true;
         changed = true;
     }
     if let Some(snap) = s.status_latest.take() {
@@ -1053,6 +1123,28 @@ mod tests {
         assert!(
             rt.state.palette_open,
             "Ctrl+Shift+P remains the palette shortcut"
+        );
+    }
+
+    #[test]
+    fn focused_pane_receives_keyboard_on_launch() {
+        let state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        let pane = state.focused_pane_id().expect("pane");
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        rt.frame(0.05);
+        let focused = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key);
+        assert_eq!(
+            focused.as_deref(),
+            Some(format!("pane-{pane}").as_str()),
+            "the terminal pane must own keyboard focus so typing works without a click"
         );
     }
 }

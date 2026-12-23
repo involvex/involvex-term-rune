@@ -28,6 +28,7 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
             _ => SettingsSection::Appearance,
         };
     })
+    .fit()
     .build(k)
     .key("settings-nav");
 

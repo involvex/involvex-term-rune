@@ -20,6 +20,8 @@ pub use view::view;
 
 pub const TITLE: &str = "Involvex Term";
 
+const CURSOR_BLINK_SECS: f64 = 0.53;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
 pub enum SettingsSection {
@@ -877,14 +879,24 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let rev = s.hub.revision_signature();
     if rev != s.pane_revision {
         s.pane_revision = rev;
+        // Typing and PTY output should show the cursor immediately, not wait out a blink-off.
+        if s.settings.terminal.cursor_blink {
+            s.cursor_blink_on = true;
+            s.cursor_blink_tick = t;
+        }
         changed = true;
     }
     if s.settings.terminal.cursor_blink {
-        if t - s.cursor_blink_tick >= 0.53 {
+        if t - s.cursor_blink_tick >= CURSOR_BLINK_SECS {
             s.cursor_blink_tick = t;
             s.cursor_blink_on = !s.cursor_blink_on;
             changed = true;
         }
+        // Resting windows only poll when a wake is armed. Without this the cursor
+        // freezes in the last blink phase until the next key or footer tick.
+        let remain =
+            (CURSOR_BLINK_SECS - (t - s.cursor_blink_tick)).clamp(0.016, CURSOR_BLINK_SECS);
+        tx.wake_after(Duration::from_secs_f64(remain));
     } else if !s.cursor_blink_on {
         s.cursor_blink_on = true;
         changed = true;
@@ -1123,6 +1135,27 @@ mod tests {
         assert!(
             rt.state.palette_open,
             "Ctrl+Shift+P remains the palette shortcut"
+        );
+    }
+
+    #[test]
+    fn cursor_blink_arms_an_idle_wake() {
+        let state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.poll = Some(poll_state);
+        rt.frame(0.0);
+        assert!(
+            rt.wake_deadline().is_some(),
+            "cursor blink must keep polling while the window is idle"
+        );
+        let before = rt.state.cursor_blink_on;
+        rt.frame(0.6);
+        assert_ne!(
+            rt.state.cursor_blink_on, before,
+            "blink should toggle after the idle interval"
         );
     }
 

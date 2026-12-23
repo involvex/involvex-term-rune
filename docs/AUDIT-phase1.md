@@ -1,6 +1,6 @@
 # Audit Phase 1 — Feel & Rendering
 
-Stand: 22.12.2026. Nur Bestandsaufnahme nach Phase 0. Kein Phase-1-Umbau in diesem Schritt.
+Stand: 23.12.2026. Bestandsaufnahme nach den Phase-1-Merges auf `main` (`092b13b`, `c8113d0`). Kein neuer Feel-Umbau in diesem Schritt. Windows-GUI wurde hier nicht erneut gegen Windows Terminal gemessen.
 
 Quellen: `crates/app/src/ui/grid.rs`, `crates/app/src/lib.rs`, `crates/term/src/hub.rs`, `crates/term/src/rows.rs`, `crates/session/src/settings.rs`.
 
@@ -8,7 +8,7 @@ Harte Regel bleibt: Ctrl+L, Ctrl+G, Ctrl+P und Tab gehören der Shell. Chrome ö
 
 ## Kurzfazit
 
-Das MVP zeichnet ein sichtbares VTE-Grid, nimmt Tastatur an und resized Panes über Layout. Feel auf WT-Niveau fehlt: PTY-Output weckt die UI nicht, Scrollback/Auswahl/Cursor/Maus sind praktisch unverdrahtet, Schriftfamilie wird ignoriert. Die größten Risiken sind fehlende Reader→UI-Wakeups, Snapshot+Lock auf dem UI-Thread und Control-Chords, die nicht als Bytes in der PTY ankommen.
+Das Grid weckt die UI bei PTY-Output, zeichnet Scrollback, Selektion, Cursor und Scrollbar, und schickt Ctrl+Letter als Control-Bytes. Feel auf WT-Niveau ist trotzdem nicht abgenommen: Key→Glyph und Heavy Output sind nicht gegen WT gemessen, Snapshot bleibt ein Full-Grid-Clone unter Pane-Mutex, Default-Fenster ist 1100×720 statt ~140×40, Theme-Defaults sind `#1e1e1e` / `#cccccc` statt Grün auf Schwarz.
 
 ## Checkliste Phase 1
 
@@ -16,118 +16,119 @@ Das MVP zeichnet ein sichtbares VTE-Grid, nimmt Tastatur an und resized Panes ü
 
 Schon da:
 - Fokussiertes Pane schreibt Keys per `handle.write` (`grid.rs` `handle_term_key`).
-- Tab geht als `\t` an die Shell.
-- Ctrl+C ohne Selektion sendet `^C`.
+- Tab geht als `\t` an die Shell. Shift+Tab geht als `\x1b[Z`.
+- Ctrl+C ohne Selektion sendet `^C`. Mit Selektion kopiert Ctrl+C und löscht die Auswahl.
+- `key_to_bytes` mappt Ctrl+Letter auf `ch & 0x1f`. Tests: Ctrl+L `0x0c`, Ctrl+G `0x07`, Ctrl+P `0x10`.
+- Reader setzt `TermHub`-Waker. `poll_state` vergleicht `revision_signature`.
+- Cursor-Blink armiert `Tx::wake_after`, damit ein ruhendes Fenster weiter pollt.
 
 Fehlt:
 - Messung Key→Glyph gegen WT.
-- Reader-Thread ruft keinen `Waker`. `setup_state` weckt nur Git/OpenCode-`Latest`. Echo kann bis zum nächsten UI-Event oder Footer-Tick (`refreshMs`, Default 1500) liegen bleiben.
-- `poll_state` vergleicht keine Pane-`revision`.
-- `key_to_bytes` mappt `Key::Command(_)` nicht. Ctrl+L / Ctrl+G / Ctrl+P kommen als Rune-Command an und erzeugen leere Bytes — Chrome fängt sie nicht ab, die Shell sieht sie aber auch nicht. Das ist Feel-kritisch für PSReadLine, gehört aber in Phase 1/2, nicht in diesen Audit-Schritt als Umbau.
+- Headless-Tests prüfen Bytes und Chrome-Reservierung, nicht die sichtbare Echo-Latenz.
 
 ### Heavy Output
 
 Schon da:
 - Reader liest 64 KiB-Chunks und füttert `alacritty_terminal`.
-- VTE parst ANSI; sichtbare Zeilen werden als Snapshot gehalten.
+- PTY-Wake plus Revision verhindern, dass Flood bis zum Footer-Tick liegen bleibt.
+- `hub` Tests: `heavy_output_stays_readable`, `key_echo_updates_snapshot`.
 
 Fehlt / Risiko:
-- Jeder View-Durchlauf ruft `handle.snapshot()`, das den Pane-Mutex nimmt und das sichtbare Grid klont.
-- `extract_visible` baut pro Frame jede Zelle neu, trimmt Zeilen, keine Dirty-Rects.
-- Find (`collect_hits`) snapshotet jedes Leaf erneut.
-- Kein Backpressure außer Mutex: Heavy Output blockiert Render, Render blockiert den Reader.
-- UI bleibt nur reaktiv, wenn Frames laufen; ohne PTY-Wake kann Flood erst verspätet sichtbar werden und Ctrl+C wirkt verzögert.
+- Jeder View-Durchlauf ruft `handle.snapshot()`, nimmt den Pane-Mutex und klont das sichtbare Grid.
+- `extract_visible` baut sichtbare Zeilen neu; keine Dirty-Rects.
+- Find (`collect_hits`) snapshotet Treffer-Panes erneut.
+- Kein Backpressure außer Mutex: Heavy Output und Render serialisieren sich.
+- Nicht gegen WT unter Flood gemessen.
 
 ### Scrollback
 
 Schon da:
-- VTE `scrolling_history: 5_000` hardcoded in `hub.rs`.
-- Settings-Feld `terminal.scrollback` und `terminal.scrollbar` existieren.
+- `ensure_shells` setzt `hub.set_scrollback` aus `terminal.scrollback`.
+- `extract_visible` berücksichtigt `display_offset`.
+- Mausrad, Shift+PageUp/Down und Scrollbar-Thumb sind verdrahtet.
+- Tippen und Schreiben scrollen zurück auf den Live-Screen.
 
 Fehlt:
-- Settings-Werte werden beim Spawn nicht gelesen.
-- `extract_visible` zeichnet nur `screen_lines`, keinen `display_offset`.
-- Kein Mausrad, kein Shift+PageUp/Down-Scroll im Grid (PageUp/Down gehen als `\x1b[5~` / `\x1b[6~` an die Shell).
-- Keine Scrollbar, keine Marks.
+- Scrollbar ist ein Overlay ohne Drag.
+- Keine Marks / Jump-to-mark.
 
 ### Auswahl + Clipboard
 
 Schon da:
-- `State.selection_text` und Ctrl+C-Zweig, falls der Puffer gesetzt wäre.
-- Ctrl+V gibt an Rune-Paste weiter (`on_paste` ist im Grid nicht verdrahtet).
+- Drag-Selektion, Doppelklick-Wort, Dreifachklick-Zeile.
+- `copyOnSelect` (Default an) kopiert bei Drag-Ende.
+- Ctrl+C kopiert Selektion, sonst Interrupt.
+- Grid-`on_paste` und Root-`on_paste` schreiben in das fokussierte Pane, inkl. Bracketed Paste.
+- Rechtsklick öffnet ein Pane-Menü.
 
 Fehlt:
-- `selection_text` wird nirgends gesetzt.
-- Kein Drag, Doppelklick-Wort, Dreifachklick-Zeile, copyOnSelect, Rechtsklick-Menü, Paste ohne Formatierung.
+- Windows-Clipboard-Feel (Ctrl+V, copyOnSelect, Mehrzeiler) nicht gegen WT abgenommen.
+- Clipboard-Ring bleibt Later.
 
 ### Resize
 
 Schon da:
-- `on_layout` rechnet cols/rows aus Pane-Pixeln und ruft `handle.resize`.
-- VTE und ConPTY werden resized.
-- Split-Ratio liegt im Baum, Darstellung über `grow`.
+- `on_layout` rechnet cols/rows aus gemessener Zellbreite (`rune::text::measure` auf `M`).
+- `handle.resize` ist idempotent, wenn cols/rows gleich bleiben (`resize_is_idempotent_when_size_unchanged`).
+- Split-Ratio per Drag.
 
 Fehlt / Risiko:
-- Jedes Layout resized, auch wenn cols/rows gleich bleiben.
-- Zellmaß ist `font_size * 0.6` / `1.3`, unabhängig von der echten Glyph-Breite — Resize und Hit-Testing drifteten.
-- Kein Pane-Resize per Drag.
 - Unklar, ob ConPTY-Reflow bei schnellem Ziehen flackert; nicht gemessen.
+- Default-Fenster bleibt 1100×720, nicht 140×40 in `D:\repos`.
 
 ### Schrift
 
 Schon da:
-- Settings speichern `fontFamily`, `fontSize`, `fontFallback`.
-- Appearance-UI editiert Familie und Größe.
-- Grid nutzt `fontSize`.
+- Grid nutzt `fontFamily`, `fontFallback`, `fontSize`, Ligatur-Flag.
+- Default Consolas 11 mit Cascadia-/Nerd-Font-/Emoji-Fallback.
+- Zellbreite folgt der geshapten Advance.
 
 Fehlt:
-- Grid ignoriert `font_family` / `font_fallback`; `term_font` setzt nur Größe.
-- Default ist IBM Plex Mono 14, nicht Consolas 11 / Lucida Console 10.
-- Kein Nerd-Font-Fallback, keine Ligaturen, kein ClearType-Hinweis.
-- Farben Default `#1e1e1e` / `#cccccc`, nicht WT `#06D700` / `#000000`.
+- Nerd-Font-Icons und ClearType nicht visuell geprüft.
+- Theme-Defaults `#1e1e1e` / `#cccccc`, Cursor `#06d700`. Daily-Driver-Ziel bleibt Grün auf Schwarz.
 
 ### Cursor
 
 Schon da:
-- Snapshot enthält `cursor: Option<(row, col)>` wenn `SHOW_CURSOR`.
+- Overlay für Block/Bar, Theme-Cursorfarbe, Blinken.
+- Fokus-Rahmen am aktiven Pane.
+- Blink hält Idle-Wake.
 
 Fehlt:
-- Overlay ist ein Stub (`let _ = (cy, cx)`).
-- Kein Block/Bar, Blinken, Theme-Cursorfarbe.
+- Unterline-Cursor und inaktive Hollow-Cursor fehlen.
+- Blink vs. WT nicht gemessen.
 
 ## Größte Latenz-/Rendering-Risiken (Priorität)
 
-1. **Kein PTY→UI-Wake.** Reader updated Snapshot/Revision, weckt aber nicht. Tippen und Heavy Output hängen an zufälligen Frames oder dem Footer-Intervall.
-2. **UI-Thread Snapshot unter Pane-Mutex.** Render, Find und Reader serialisieren sich; 64-KiB-Flood plus Full-Grid-Clone pro Frame.
-3. **Control-Chords ohne PTY-Bytes.** Ctrl+L/G/P sind ungebunden in Chrome, kommen aber nicht als `0x0c`/`0x07`/`0x10` an. PSReadLine-Gewohnheiten brechen, obwohl die harte Regel formal hält.
-4. **Layout-Resize bei jedem Pass + geschätzte Zellbreite.** Unnötige ConPTY-Resizes, mögliche Reflow-Fehler.
-5. **Zeilen-Widgets statt Zellen-Grid.** Jede sichtbare Zeile ist ein Rune-`text`/`rich`-Knoten; Cursor, Selektion und Scrollback fehlen als Overlay. Skaliert schlecht mit Pane-Zahl und Output.
-6. **Find und Snapshot doppelt.** Bei offenem Find wird jedes Pane zweimal unter Lock gelesen.
+1. **Feel-Gate nicht gemessen.** Code-Pfade existieren; WT-Vergleich für Latenz, Flood, Clipboard, Resize, Startzeit fehlt.
+2. **UI-Thread Snapshot unter Pane-Mutex.** Render, Find und Reader serialisieren sich; Full-Grid-Clone pro Frame.
+3. **Find und Snapshot doppelt.** Bei offenem Find wird das Grid erneut unter Lock gelesen.
+4. **Zeilen-Widgets statt Zellen-Grid.** Jede sichtbare Zeile ist ein Rune-Knoten plus Cursor-/Selektions-Overlay.
+5. **Defaults weichen vom Daily-Driver-Ziel ab.** Fenster 1100×720, Farben `#1e1e1e` / `#cccccc`.
 
 ## 8-Punkte-Feel-Test (Ist)
 
 | # | Punkt | Ist |
 | --- | --- | --- |
-| 1 | Eingabe-Latenz | Nicht gemessen. Echo ohne PTY-Wake; Control-Chords ohne Bytes. |
-| 2 | Heavy Output | VTE nimmt Flood an; UI-Wake und Mutex/Snapshot sind die Engstellen. Ctrl+C sendet `^C`. |
-| 3 | Auswahl/Clipboard | Nicht vorhanden außer totem `selection_text`. Ctrl+V unverdrahtet im Grid. |
-| 4 | Resize | Fenster/Layout resized. Kein Drag, Zellmaß geschätzt, Resize bei jedem Layout. |
+| 1 | Eingabe-Latenz | PTY-Wake und Control-Bytes sind verdrahtet. Key→Glyph gegen WT nicht gemessen. |
+| 2 | Heavy Output | VTE + Wake + Revision. Mutex/Snapshot bleiben Engpass. Nicht gegen WT gemessen. Ctrl+C sendet `^C` ohne Selektion. |
+| 3 | Auswahl/Clipboard | Drag/Wort/Zeile, copyOnSelect, Ctrl+C/V, Bracketed Paste. GUI-Feel nicht abgenommen. |
+| 4 | Resize | Gemessene Zellbreite, idempotentes Resize, Split-Drag. Schnelles Ziehen nicht gemessen. |
 | 5 | Tabs/Splits | Tastatur: Ctrl+Shift+T/W, Alt+Shift+D/V/C. Kein Richtungs-Schema (Phase 4). |
-| 6 | Schrift/Icons | Größe ja, Familie/Fallback/Nerd-Font nein. Umlaute hängen an Rune-Text, nicht am Grid-Font. |
+| 6 | Schrift/Icons | Familie/Fallback/Größe verdrahtet. Nerd-Font und Umlaute nicht visuell gegen WT geprüft. |
 | 7 | Startzeit | Fenster 1100×720, PTY nach erstem Poll (`ensure_shells`). Nicht gegen WT gemessen. pwsh lädt volles Profil. |
-| 8 | Gewohnheiten | Chrome schluckt Ctrl+L/G/P/Tab nicht (Regressionstest). Shell sieht Ctrl+L/G/P derzeit nicht als Control-Bytes. Tab geht als `\t`. |
+| 8 | Gewohnheiten | Chrome schluckt Ctrl+L/G/P/Tab nicht. Shell bekommt Ctrl+L/G/P als Control-Bytes. Tab geht als `\t`. Palette bleibt Ctrl+Shift+P. |
 
-## Phase-0-Hinweis zu `rune check`
+## `rune check`
 
-Der lokale CLI-Stand `rune 0.0.1 (5829e585e00e)` ist neuer als der Repo-Pin `cfb58d28`. `rune check --pins-only` meldet deshalb fälschlich, die Patch-Crates seien weg. Der Pin `cfb58d28` patcht `naga`, `parley_engine`, `sctk-adwaita`, `wgpu-hal` und `winit` weiterhin. Nicht bumpen, nur weil ein neuerer CLI das sagt.
+Repo-Pin ist `080b6271e3f0d3e15b2d7c0a718265217a6a8084`. Diese Revision patcht `naga`, `parley_engine`, `sctk-adwaita`, `wgpu-hal` und `winit` nicht mehr. `rune check --pins-only` und `scripts/check-rune-pins.ps1` prüfen denselben Stand.
 
 ## Was Phase 1 als Nächstes anfassen sollte
 
-Nicht in diesem Schritt bauen. Reihenfolge nach Risiko:
+Kein Umbau in diesem Audit-Schritt. Reihenfolge nach Risiko:
 
-1. PTY-Wake + dirty Revision, Messung Key→Glyph.
-2. Control-Bytes für Ctrl+Letter an die Shell, ohne neue Chrome-Bindings auf L/G/P/Tab.
-3. Scrollback-Offset, Rad, Shift+Page, Scrollbar.
-4. Selektion/Clipboard inkl. copyOnSelect.
-5. Echtes Monospace-Grid, Cursor-Overlay, Font-Family/Fallback.
-6. Stabiles Resize ohne Layout-Spam und Pane-Drag.
+1. 8-Punkte-Feel-Gate auf Windows gegen WT messen (Latenz, Flood, Clipboard, Resize, Start).
+2. Snapshot/Mutex entkoppeln, falls Flood oder Echo hinter WT liegt.
+3. Daily-Driver-Defaults: ~140×40, Start in `D:\repos`, Grün auf Schwarz, `copyOnSelect`.
+4. Scrollbar-Drag und restliche Cursor-Formen, falls das Gate sie verlangt.
+5. Phase 2 erst nach bestandenem Feel-Gate.

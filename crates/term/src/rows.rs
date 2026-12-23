@@ -37,6 +37,15 @@ pub struct VisibleRow {
     pub runs: Vec<ColorRun>,
 }
 
+/// Inclusive cell selection in viewport coordinates (row 0 is the top visible line).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewSelection {
+    pub start_row: usize,
+    pub start_col: usize,
+    pub end_row: usize,
+    pub end_col: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct VisibleSnapshot {
     pub cols: usize,
@@ -44,6 +53,9 @@ pub struct VisibleSnapshot {
     pub lines: Vec<VisibleRow>,
     pub cursor: Option<(usize, usize)>,
     pub revision: u64,
+    pub display_offset: usize,
+    pub history_size: usize,
+    pub selection: Option<ViewSelection>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -156,7 +168,8 @@ pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
 
     let grid = term.grid();
     for row_i in 0..rows {
-        let line_idx = Line(row_i as i32);
+        let display_offset = grid.display_offset();
+        let line_idx = Line(row_i as i32 - display_offset as i32);
         let mut text = String::with_capacity(cols);
         let mut runs: Vec<ColorRun> = Vec::new();
         let mut run_start = 0usize;
@@ -217,10 +230,13 @@ pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
         });
     }
 
+    let display_offset = term.grid().display_offset();
+    let history_size = term.history_size();
     let cursor = if term.mode().contains(TermMode::SHOW_CURSOR) {
         let c = term.grid().cursor.point;
-        if c.line.0 >= 0 {
-            Some((c.line.0 as usize, c.column.0))
+        let view_row = c.line.0 + display_offset as i32;
+        if view_row >= 0 && (view_row as usize) < rows {
+            Some((view_row as usize, c.column.0))
         } else {
             None
         }
@@ -234,6 +250,9 @@ pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
         lines,
         cursor,
         revision,
+        display_offset,
+        history_size,
+        selection: None,
     }
 }
 
@@ -256,6 +275,34 @@ mod tests {
             snap.lines[0].text.starts_with("hi"),
             "{:?}",
             snap.lines[0].text
+        );
+    }
+
+    #[test]
+    fn scrollback_shows_history_lines() {
+        let geom = TermGeom::new(8, 2);
+        let mut term = Term::new(
+            Config {
+                scrolling_history: 20,
+                ..Config::default()
+            },
+            &geom,
+            VoidListener,
+        );
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut term, b"one\r\ntwo\r\nthree\r\n");
+        term.scroll_display(alacritty_terminal::grid::Scroll::Delta(1));
+        let snap = extract_visible(&term, 2);
+        assert!(snap.display_offset >= 1, "offset {}", snap.display_offset);
+        assert!(
+            snap.lines
+                .iter()
+                .any(|l| l.text.contains("one") || l.text.contains("two")),
+            "{:?}",
+            snap.lines
+                .iter()
+                .map(|l| l.text.clone())
+                .collect::<Vec<_>>()
         );
     }
 }

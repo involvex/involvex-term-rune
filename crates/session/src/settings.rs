@@ -37,7 +37,8 @@ fn default_font_size() -> f32 {
     11.0
 }
 fn default_font_fallback() -> String {
-    "Cascadia Mono, Lucida Console, DejaVu Sans Mono, Symbols Nerd Font Mono, Noto Color Emoji".into()
+    "Cascadia Mono, Lucida Console, DejaVu Sans Mono, Symbols Nerd Font Mono, Noto Color Emoji"
+        .into()
 }
 
 impl Default for ThemeSettings {

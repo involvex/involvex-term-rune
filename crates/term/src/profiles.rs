@@ -491,7 +491,9 @@ fn base64_decode(input: &str) -> Vec<u8> {
     let bytes: Vec<u8> = input.bytes().filter(|c| *c != b'=').collect();
     let mut out = Vec::new();
     for chunk in bytes.chunks(4) {
-        let n = chunk.iter().fold(0u32, |acc, c| (acc << 6) | u32::from(val(*c).unwrap_or(0)));
+        let n = chunk
+            .iter()
+            .fold(0u32, |acc, c| (acc << 6) | u32::from(val(*c).unwrap_or(0)));
         let pad = 4 - chunk.len();
         let n = n << (pad * 6);
         out.push(((n >> 16) & 255) as u8);

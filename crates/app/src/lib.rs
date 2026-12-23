@@ -287,7 +287,7 @@ impl State {
     }
 
     pub fn apply_pane_sizes(&mut self) {
-        let (cw, ch) = crate::ui::grid::cell_size(self.settings.theme.font_size);
+        let (cw, ch) = crate::ui::grid::cell_size(self);
         for (id, (w, h)) in &self.pane_pixels {
             let cols = ((w / cw).floor() as u16).max(1);
             let rows = ((h / ch).floor() as u16).max(1);

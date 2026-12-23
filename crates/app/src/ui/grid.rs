@@ -1,8 +1,8 @@
 use std::sync::{Mutex, OnceLock};
 
 use rune::{
-    Color, Cursor, Drag, El, Family, Key, KeyEvent, Phase, Span, TextStyle, Tx, WheelEvent, col,
-    el, rich, row, text,
+    Color, Cursor, Drag, El, Family, Key, KeyEvent, Phase, TextStyle, Tx, WheelEvent, col, el, row,
+    text,
 };
 use rune_kit::Kit;
 use session::{PaneNode, SplitDir, layout_panes, update_split_ratio};
@@ -44,10 +44,19 @@ pub fn term_font(s: &State) -> TextStyle {
     style
 }
 
-pub fn cell_size(font_size: f32) -> (f32, f32) {
-    let size = font_size.clamp(8.0, 32.0);
-    // Consolas / Cascadia advance is close to 0.6em; layout and hit-testing share this.
-    (size * 0.6, (size * 1.3).round())
+pub fn cell_size(s: &State) -> (f32, f32) {
+    let size = s.settings.theme.font_size.clamp(8.0, 32.0);
+    let font = term_font(s);
+    // Measure the face Rune actually shapes, so cursor, hit-testing, and resize
+    // share the rendered monospace advance.
+    let sample = "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
+    let (width, _) = rune::text::measure(sample, &[], font, None);
+    let cw = if width.is_finite() && width > 8.0 {
+        width / 32.0
+    } else {
+        size * 0.6
+    };
+    (cw.max(1.0), (size * 1.3).round())
 }
 
 pub fn pane_layout(k: &Kit, s: &State, root: &PaneNode) -> El {
@@ -64,12 +73,7 @@ pub fn pane_layout(k: &Kit, s: &State, root: &PaneNode) -> El {
     render_node(k, s, root, &find_hits)
 }
 
-fn render_node(
-    k: &Kit,
-    s: &State,
-    node: &PaneNode,
-    find_hits: &[crate::ui::find::PaneHit],
-) -> El {
+fn render_node(k: &Kit, s: &State, node: &PaneNode, find_hits: &[crate::ui::find::PaneHit]) -> El {
     match node {
         PaneNode::Leaf { pane_id, .. } => terminal_pane(k, s, pane_id, find_hits),
         PaneNode::Split {
@@ -217,7 +221,7 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
     let bg = Color::srgb(parse_hex(&s.settings.theme.bg).unwrap_or(0x1e1e1e));
     let fg = Color::srgb(parse_hex(&s.settings.theme.fg).unwrap_or(0xcccccc));
     let font = term_font(s);
-    let (cell_w, cell_h) = cell_size(s.settings.theme.font_size);
+    let (cell_w, cell_h) = cell_size(s);
     let border = if focused {
         k.c.bg_accent
     } else {
@@ -282,7 +286,7 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
             let lines = if ev.notch {
                 if ev.dy > 0.0 { 3 } else { -3 }
             } else {
-                let (_, ch) = cell_size(st.settings.theme.font_size);
+                let (_, ch) = cell_size(st);
                 (ev.dy / ch.max(1.0)).round() as i32
             };
             // Positive dy moves content down and should reveal older scrollback.
@@ -307,39 +311,24 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
         let snap = handle.snapshot();
         let sel_bg = Color::srgb(0x264f78);
         for (i, line) in snap.lines.iter().enumerate() {
-            let mut spans = runs_to_spans(&line.runs, &line.text, fg);
-            if let Some(sel) = snap.selection {
-                spans = overlay_selection(spans, &line.text, sel, i, sel_bg);
-            }
-            if s.find_open {
-                let marks = crate::ui::find::hits_on_row(s, find_hits, pane_id, i);
-                spans = overlay_find_spans(spans, &line.text, &marks);
-            }
-            let row_el = if spans.is_empty() {
-                text(if line.text.is_empty() {
-                    " ".to_string()
-                } else {
-                    line.text.clone()
-                })
-                .font(font)
-                .color(fg)
-                .h(cell_h)
-                .key(format!("pane-{pane_id}-row-{i}"))
+            let marks = if s.find_open {
+                crate::ui::find::hits_on_row(s, find_hits, pane_id, i)
             } else {
-                rich(
-                    if line.text.is_empty() {
-                        " ".to_string()
-                    } else {
-                        line.text.clone()
-                    },
-                    spans,
-                )
-                .font(font)
-                .color(fg)
-                .h(cell_h)
-                .key(format!("pane-{pane_id}-row-{i}"))
+                Vec::new()
             };
-            grid = grid.child(row_el);
+            grid = grid.child(paint_row(
+                pane_id,
+                i,
+                line,
+                snap.cols,
+                snap.selection,
+                &marks,
+                font,
+                fg,
+                cell_w,
+                cell_h,
+                sel_bg,
+            ));
         }
 
         if focused
@@ -438,7 +427,7 @@ fn handle_drag(st: &mut State, pane_id: &str, drag: &Drag, tx: &mut Tx) {
     let Some(handle) = st.hub.get(pane_id) else {
         return;
     };
-    let (cw, ch) = cell_size(st.settings.theme.font_size);
+    let (cw, ch) = cell_size(st);
     let snap = handle.snapshot();
     let cell = |x: f32, y: f32| -> CellPos {
         let col = ((x / cw.max(1.0)).floor() as usize).min(snap.cols.saturating_sub(1));
@@ -499,59 +488,118 @@ fn find_current_bg() -> Color {
     Color::srgb(0xc9a227)
 }
 
-fn char_range_to_bytes(text: &str, start: usize, end: usize) -> (usize, usize) {
-    let mut bytes = [0usize; 2];
-    let mut i = 0usize;
-    for (b, _) in text.char_indices() {
-        if i == start {
-            bytes[0] = b;
-        }
-        if i == end {
-            bytes[1] = b;
-            return (bytes[0], bytes[1]);
-        }
-        i += 1;
-    }
-    if i == start {
-        bytes[0] = text.len();
-    }
-    if bytes[1] == 0 && end >= i {
-        bytes[1] = text.len();
-    }
-    (bytes[0], bytes[1].max(bytes[0]))
-}
-
-fn overlay_find_spans(
-    mut spans: Vec<Span>,
-    text: &str,
+#[allow(clippy::too_many_arguments)]
+fn paint_row(
+    pane_id: &str,
+    row_i: usize,
+    line: &term::VisibleRow,
+    cols: usize,
+    selection: Option<ViewSelection>,
     marks: &[(usize, usize, bool)],
-) -> Vec<Span> {
-    for &(start, end, current) in marks {
-        let (b0, b1) = char_range_to_bytes(text, start, end);
-        if b0 >= b1 {
+    font: TextStyle,
+    fg: Color,
+    cell_w: f32,
+    cell_h: f32,
+    sel_bg: Color,
+) -> El {
+    let mut row_el = el()
+        .key(format!("pane-{pane_id}-row-{row_i}"))
+        .w_full()
+        .h(cell_h);
+    let chars: Vec<char> = line.text.chars().collect();
+
+    if let Some(sel) = selection
+        && let Some((start, end)) = selection_cols(sel, row_i, cols)
+    {
+        row_el = row_el.child(highlight(
+            format!("pane-{pane_id}-sel-{row_i}"),
+            start,
+            end,
+            cell_w,
+            cell_h,
+            sel_bg,
+        ));
+    }
+    for (mi, &(start, end, current)) in marks.iter().enumerate() {
+        if start < end {
+            row_el = row_el.child(highlight(
+                format!("pane-{pane_id}-find-{row_i}-{mi}"),
+                start,
+                end,
+                cell_w,
+                cell_h,
+                if current {
+                    find_current_bg()
+                } else {
+                    find_bg()
+                },
+            ));
+        }
+    }
+
+    let mut col = 0usize;
+    let mut seg = 0usize;
+    while col < cols {
+        if line.spacers.get(col).copied().unwrap_or(false) {
+            col += 1;
             continue;
         }
-        let bg = if current {
-            find_current_bg()
-        } else {
-            find_bg()
-        };
-        spans.push(Span::new(b0, b1).bg(bg, 0.0));
+        let (run_fg, run_bg) = style_at(&line.runs, col, fg);
+        let start = col;
+        let mut buf = String::new();
+        while col < cols && !line.spacers.get(col).copied().unwrap_or(false) {
+            let (next_fg, next_bg) = style_at(&line.runs, col, fg);
+            if next_fg != run_fg || next_bg != run_bg {
+                break;
+            }
+            buf.push(chars.get(col).copied().unwrap_or(' '));
+            col += 1;
+            // A wide glyph owns the next spacer column; keep it in its own run so
+            // the following cell is placed on the grid instead of after the glyph.
+            if col < cols && line.spacers.get(col).copied().unwrap_or(false) {
+                break;
+            }
+        }
+        if buf.trim_end().is_empty() && run_bg.is_none() {
+            continue;
+        }
+        let span_cols = col.saturating_sub(start).max(1);
+        if let Some(bg) = run_bg {
+            row_el = row_el.child(highlight(
+                format!("pane-{pane_id}-bg-{row_i}-{seg}"),
+                start,
+                start + span_cols,
+                cell_w,
+                cell_h,
+                bg,
+            ));
+        }
+        row_el = row_el.child(
+            text(buf)
+                .font(font)
+                .color(run_fg)
+                .absolute(start as f32 * cell_w, 0.0)
+                .h(cell_h)
+                .key(format!("pane-{pane_id}-run-{row_i}-{seg}")),
+        );
+        seg += 1;
     }
-    spans
+    row_el
 }
 
-fn overlay_selection(
-    mut spans: Vec<Span>,
-    text: &str,
-    sel: ViewSelection,
-    row: usize,
-    bg: Color,
-) -> Vec<Span> {
-    if row < sel.start_row || row > sel.end_row {
-        return spans;
+fn highlight(key: String, start: usize, end: usize, cell_w: f32, cell_h: f32, bg: Color) -> El {
+    let width = (end.saturating_sub(start) as f32 * cell_w).max(cell_w);
+    el().key(key)
+        .absolute(start as f32 * cell_w, 0.0)
+        .w(width)
+        .h(cell_h)
+        .fill(bg)
+}
+
+fn selection_cols(sel: ViewSelection, row: usize, cols: usize) -> Option<(usize, usize)> {
+    if row < sel.start_row || row > sel.end_row || cols == 0 {
+        return None;
     }
-    let len = text.chars().count();
     let start = if row == sel.start_row {
         sel.start_col
     } else {
@@ -560,31 +608,24 @@ fn overlay_selection(
     let end = if row == sel.end_row {
         sel.end_col.saturating_add(1)
     } else {
-        len
+        cols
     };
-    let (b0, b1) = char_range_to_bytes(text, start.min(len), end.min(len));
-    if b0 < b1 {
-        spans.push(Span::new(b0, b1).bg(bg, 0.0));
+    let start = start.min(cols);
+    let end = end.min(cols).max(start);
+    if start >= end {
+        None
+    } else {
+        Some((start, end))
     }
-    spans
 }
 
-fn runs_to_spans(runs: &[term::ColorRun], text: &str, default_fg: Color) -> Vec<Span> {
-    runs.iter()
-        .filter_map(|r| {
-            let (start, end) = char_range_to_bytes(text, r.start, r.end);
-            if start >= end {
-                return None;
-            }
-            let mut span = Span::new(start, end).color(rgb_to_color(r.fg));
-            if let Some(bg) = r.bg {
-                span = span.bg(rgb_to_color(bg), 0.0);
-            } else if rgb_to_color(r.fg) == default_fg {
-                return None;
-            }
-            Some(span)
-        })
-        .collect()
+fn style_at(runs: &[term::ColorRun], col: usize, default_fg: Color) -> (Color, Option<Color>) {
+    for run in runs {
+        if col >= run.start && col < run.end {
+            return (rgb_to_color(run.fg), run.bg.map(rgb_to_color));
+        }
+    }
+    (default_fg, None)
 }
 
 fn rgb_to_color(c: Rgb8) -> Color {
@@ -742,6 +783,26 @@ mod tests {
         assert_eq!(key_to_bytes(&ev(Key::Command('g'), mods)), vec![0x07]);
         assert_eq!(key_to_bytes(&ev(Key::Command('p'), mods)), vec![0x10]);
         assert_eq!(key_to_bytes(&ev(Key::Tab, Mods::NONE)), vec![b'\t']);
+    }
+
+    #[test]
+    fn measured_cell_width_matches_shaped_text() {
+        let state = State::default();
+        let (cw, ch) = cell_size(&state);
+        let font = term_font(&state);
+        let sample = "MMMMMMMM";
+        let (width, _) = rune::text::measure(sample, &[], font, None);
+        assert!(
+            (cw * 8.0 - width).abs() < 0.05,
+            "cell width {cw} drifted from shaped advance {}",
+            width / 8.0
+        );
+        assert!(ch >= 8.0);
+        let guessed = state.settings.theme.font_size.clamp(8.0, 32.0) * 0.6;
+        assert!(
+            (cw - guessed).abs() > 0.01 || (width / 8.0 - guessed).abs() < 0.01,
+            "measured width should follow the font, not a fixed 0.6em guess"
+        );
     }
 
     #[test]

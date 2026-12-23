@@ -69,7 +69,12 @@ pub fn selected_text(snap: &VisibleSnapshot, sel: TermSelection) -> String {
         };
         let start = start.min(chars.len());
         let end = end.min(chars.len()).max(start);
-        let piece: String = chars[start..end].iter().collect();
+        let piece: String = chars[start..end]
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !line.spacers.get(start + *i).copied().unwrap_or(false))
+            .map(|(_, ch)| *ch)
+            .collect();
         if row > a.row {
             out.push('\n');
         }
@@ -121,6 +126,7 @@ mod tests {
                 .map(|t| VisibleRow {
                     text: (*t).to_string(),
                     runs: Vec::new(),
+                    spacers: vec![false; t.chars().count()],
                 })
                 .collect(),
             cursor: None,
@@ -144,5 +150,16 @@ mod tests {
     #[test]
     fn word_expands_to_token() {
         assert_eq!(word_at("git status -b", 5), (4, 9));
+    }
+
+    #[test]
+    fn copy_skips_wide_char_spacer() {
+        let mut s = snap(&["A😀 B"]);
+        s.lines[0].spacers = vec![false, false, true, false, false];
+        let sel = TermSelection {
+            anchor: CellPos { row: 0, col: 0 },
+            focus: CellPos { row: 0, col: 4 },
+        };
+        assert_eq!(selected_text(&s, sel), "A😀B");
     }
 }

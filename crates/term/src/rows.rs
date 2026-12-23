@@ -35,6 +35,9 @@ pub struct ColorRun {
 pub struct VisibleRow {
     pub text: String,
     pub runs: Vec<ColorRun>,
+    /// Wide-character spacer columns. The placeholder is a space so column index
+    /// stays equal to the grid column; the renderer skips painting it.
+    pub spacers: Vec<bool>,
 }
 
 /// Inclusive cell selection in viewport coordinates (row 0 is the top visible line).
@@ -171,6 +174,7 @@ pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
         let display_offset = grid.display_offset();
         let line_idx = Line(row_i as i32 - display_offset as i32);
         let mut text = String::with_capacity(cols);
+        let mut spacers = Vec::with_capacity(cols);
         let mut runs: Vec<ColorRun> = Vec::new();
         let mut run_start = 0usize;
         let mut run_fg = DEFAULT_FG;
@@ -179,14 +183,11 @@ pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
         for col in 0..cols {
             let cell = &grid[Point::new(line_idx, Column(col))];
             let flags = cell.flags;
-            let ch = if flags.intersects(
+            let spacer = flags.intersects(
                 Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
-            ) || cell.c == '\0'
-            {
-                ' '
-            } else {
-                cell.c
-            };
+            ) || cell.c == '\0';
+            let ch = if spacer { ' ' } else { cell.c };
+            spacers.push(spacer);
             text.push(ch);
 
             let fg = resolve_color(cell.fg, true);
@@ -219,14 +220,13 @@ pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
         });
 
         // Trim trailing spaces from text for LiveText equality, keep full runs for layout.
-        let trimmed = text.trim_end().to_string();
+        let trimmed = text.trim_end();
+        let keep = trimmed.chars().count();
+        spacers.truncate(keep);
         lines.push(VisibleRow {
-            text: if trimmed.is_empty() {
-                String::new()
-            } else {
-                text.trim_end().to_string()
-            },
+            text: trimmed.to_string(),
             runs,
+            spacers,
         });
     }
 
@@ -276,6 +276,29 @@ mod tests {
             "{:?}",
             snap.lines[0].text
         );
+    }
+
+    #[test]
+    fn wide_char_marks_the_spacer_column() {
+        let geom = TermGeom::new(12, 2);
+        let mut term = Term::new(Config::default(), &geom, VoidListener);
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut term, "A😀B".as_bytes());
+        let snap = extract_visible(&term, 1);
+        let line = &snap.lines[0];
+        assert!(
+            line.text.starts_with("A😀"),
+            "wide glyph missing: {:?}",
+            line.text
+        );
+        let emoji_col = line.text.chars().position(|c| c == '😀').expect("emoji");
+        assert!(
+            line.spacers.get(emoji_col + 1).copied().unwrap_or(false),
+            "spacer column not marked: {:?}",
+            line.spacers
+        );
+        let b_col = line.text.chars().position(|c| c == 'B').expect("B");
+        assert_eq!(b_col, emoji_col + 2, "B should stay on its grid column");
     }
 
     #[test]

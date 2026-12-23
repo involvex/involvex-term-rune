@@ -35,6 +35,18 @@ pub struct ColorRun {
 pub struct VisibleRow {
     pub text: String,
     pub runs: Vec<ColorRun>,
+    /// Wide-character spacer columns. The placeholder is a space so column index
+    /// stays equal to the grid column; the renderer skips painting it.
+    pub spacers: Vec<bool>,
+}
+
+/// Inclusive cell selection in viewport coordinates (row 0 is the top visible line).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewSelection {
+    pub start_row: usize,
+    pub start_col: usize,
+    pub end_row: usize,
+    pub end_col: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +56,9 @@ pub struct VisibleSnapshot {
     pub lines: Vec<VisibleRow>,
     pub cursor: Option<(usize, usize)>,
     pub revision: u64,
+    pub display_offset: usize,
+    pub history_size: usize,
+    pub selection: Option<ViewSelection>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -156,8 +171,10 @@ pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
 
     let grid = term.grid();
     for row_i in 0..rows {
-        let line_idx = Line(row_i as i32);
+        let display_offset = grid.display_offset();
+        let line_idx = Line(row_i as i32 - display_offset as i32);
         let mut text = String::with_capacity(cols);
+        let mut spacers = Vec::with_capacity(cols);
         let mut runs: Vec<ColorRun> = Vec::new();
         let mut run_start = 0usize;
         let mut run_fg = DEFAULT_FG;
@@ -166,14 +183,11 @@ pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
         for col in 0..cols {
             let cell = &grid[Point::new(line_idx, Column(col))];
             let flags = cell.flags;
-            let ch = if flags.intersects(
+            let spacer = flags.intersects(
                 Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
-            ) || cell.c == '\0'
-            {
-                ' '
-            } else {
-                cell.c
-            };
+            ) || cell.c == '\0';
+            let ch = if spacer { ' ' } else { cell.c };
+            spacers.push(spacer);
             text.push(ch);
 
             let fg = resolve_color(cell.fg, true);
@@ -206,21 +220,23 @@ pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
         });
 
         // Trim trailing spaces from text for LiveText equality, keep full runs for layout.
-        let trimmed = text.trim_end().to_string();
+        let trimmed = text.trim_end();
+        let keep = trimmed.chars().count();
+        spacers.truncate(keep);
         lines.push(VisibleRow {
-            text: if trimmed.is_empty() {
-                String::new()
-            } else {
-                text.trim_end().to_string()
-            },
+            text: trimmed.to_string(),
             runs,
+            spacers,
         });
     }
 
+    let display_offset = term.grid().display_offset();
+    let history_size = term.history_size();
     let cursor = if term.mode().contains(TermMode::SHOW_CURSOR) {
         let c = term.grid().cursor.point;
-        if c.line.0 >= 0 {
-            Some((c.line.0 as usize, c.column.0))
+        let view_row = c.line.0 + display_offset as i32;
+        if view_row >= 0 && (view_row as usize) < rows {
+            Some((view_row as usize, c.column.0))
         } else {
             None
         }
@@ -234,6 +250,9 @@ pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
         lines,
         cursor,
         revision,
+        display_offset,
+        history_size,
+        selection: None,
     }
 }
 
@@ -256,6 +275,57 @@ mod tests {
             snap.lines[0].text.starts_with("hi"),
             "{:?}",
             snap.lines[0].text
+        );
+    }
+
+    #[test]
+    fn wide_char_marks_the_spacer_column() {
+        let geom = TermGeom::new(12, 2);
+        let mut term = Term::new(Config::default(), &geom, VoidListener);
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut term, "A😀B".as_bytes());
+        let snap = extract_visible(&term, 1);
+        let line = &snap.lines[0];
+        assert!(
+            line.text.starts_with("A😀"),
+            "wide glyph missing: {:?}",
+            line.text
+        );
+        let emoji_col = line.text.chars().position(|c| c == '😀').expect("emoji");
+        assert!(
+            line.spacers.get(emoji_col + 1).copied().unwrap_or(false),
+            "spacer column not marked: {:?}",
+            line.spacers
+        );
+        let b_col = line.text.chars().position(|c| c == 'B').expect("B");
+        assert_eq!(b_col, emoji_col + 2, "B should stay on its grid column");
+    }
+
+    #[test]
+    fn scrollback_shows_history_lines() {
+        let geom = TermGeom::new(8, 2);
+        let mut term = Term::new(
+            Config {
+                scrolling_history: 20,
+                ..Config::default()
+            },
+            &geom,
+            VoidListener,
+        );
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut term, b"one\r\ntwo\r\nthree\r\n");
+        term.scroll_display(alacritty_terminal::grid::Scroll::Delta(1));
+        let snap = extract_visible(&term, 2);
+        assert!(snap.display_offset >= 1, "offset {}", snap.display_offset);
+        assert!(
+            snap.lines
+                .iter()
+                .any(|l| l.text.contains("one") || l.text.contains("two")),
+            "{:?}",
+            snap.lines
+                .iter()
+                .map(|l| l.text.clone())
+                .collect::<Vec<_>>()
         );
     }
 }

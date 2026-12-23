@@ -313,6 +313,7 @@ pub fn resolve_profile(profile: &ShellProfile) -> ResolvedProfile {
     if base == "bash" || base == "sh" {
         let script = concat!(
             "__it_osc7(){ printf '\\033]7;file://localhost%s\\007' \"${PWD// /%20}\"; };",
+            "export -f __it_osc7;",
             "PROMPT_COMMAND=\"__it_osc7${PROMPT_COMMAND:+; $PROMPT_COMMAND}\";",
             "export PROMPT_COMMAND;",
             "exec bash -i"
@@ -440,4 +441,68 @@ mod tests {
         let p = resolve_spawn_cwd("/this/path/does/not/exist-xyzzy");
         assert!(p.is_dir());
     }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn bash_osc7_hook_survives_exec() {
+        let profile = ShellProfile {
+            id: "bash".into(),
+            name: "bash".into(),
+            kind: ProfileKind::Custom,
+            command: Some("/bin/bash".into()),
+            args: vec!["--login".into()],
+            env: Vec::new(),
+        };
+        let resolved = resolve_profile(&profile);
+        let joined = resolved.args.join(" ");
+        assert!(
+            joined.contains("export -f __it_osc7") || joined.contains("base64"),
+            "bash launch must keep the OSC 7 helper across exec: {joined}"
+        );
+        // The encoded script is what bash actually evaluates.
+        let encoded = resolved
+            .args
+            .iter()
+            .find(|a| a.contains("base64 -d"))
+            .expect("bash -c payload");
+        let b64 = encoded
+            .split("echo ")
+            .nth(1)
+            .and_then(|s| s.split(" |").next())
+            .expect("base64 token");
+        let decoded = String::from_utf8(base64_decode(b64)).expect("utf8 script");
+        assert!(decoded.contains("export -f __it_osc7"), "{decoded}");
+        assert!(decoded.contains("exec bash -i"), "{decoded}");
+    }
+}
+
+#[cfg(test)]
+fn base64_decode(input: &str) -> Vec<u8> {
+    fn val(c: u8) -> Option<u8> {
+        match c {
+            b'A'..=b'Z' => Some(c - b'A'),
+            b'a'..=b'z' => Some(c - b'a' + 26),
+            b'0'..=b'9' => Some(c - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes: Vec<u8> = input.bytes().filter(|c| *c != b'=').collect();
+    let mut out = Vec::new();
+    for chunk in bytes.chunks(4) {
+        let n = chunk
+            .iter()
+            .fold(0u32, |acc, c| (acc << 6) | u32::from(val(*c).unwrap_or(0)));
+        let pad = 4 - chunk.len();
+        let n = n << (pad * 6);
+        out.push(((n >> 16) & 255) as u8);
+        if chunk.len() > 2 {
+            out.push(((n >> 8) & 255) as u8);
+        }
+        if chunk.len() > 3 {
+            out.push((n & 255) as u8);
+        }
+    }
+    out
 }

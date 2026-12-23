@@ -10,7 +10,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use alacritty_terminal::event::{Event, EventListener};
-use alacritty_terminal::term::{Config as TermConfig, Term};
+use alacritty_terminal::grid::Scroll;
+use alacritty_terminal::term::{Config as TermConfig, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use anyhow::{Context, Result, bail};
 use parking_lot::Mutex;
@@ -22,6 +23,7 @@ use crate::profiles::{
     resolve_spawn_cwd,
 };
 use crate::rows::{TermGeom, VisibleSnapshot, extract_visible};
+use crate::select::{CellPos, TermSelection, line_bounds, selected_text, view_selection, word_at};
 
 /// Hard ceiling matching Electron MAX_LIVE_PTYS.
 pub const MAX_LIVE_PTYS: usize = 24;
@@ -69,7 +71,12 @@ struct PaneInner {
     child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
     child_killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
     pid: Option<u32>,
+    selection: Option<TermSelection>,
+    cols: u16,
+    rows: u16,
 }
+
+pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 
 pub struct PaneHandle {
     id: PaneId,
@@ -116,6 +123,9 @@ impl PaneHandle {
         let cols = cols.max(1);
         let rows = rows.max(1);
         let mut g = self.inner.lock();
+        if g.cols == cols && g.rows == rows {
+            return Ok(());
+        }
         let geom = TermGeom::new(cols as usize, rows as usize);
         g.geom = geom;
         g.term.resize(geom);
@@ -130,8 +140,118 @@ impl PaneHandle {
                 pixel_height: 0,
             })
             .context("pty resize")?;
+        g.cols = cols;
+        g.rows = rows;
+        g.selection = None;
         g.bump();
         Ok(())
+    }
+
+    pub fn size(&self) -> (u16, u16) {
+        let g = self.inner.lock();
+        (g.cols, g.rows)
+    }
+
+    pub fn scroll_lines(&self, delta: i32) {
+        let mut g = self.inner.lock();
+        g.term.scroll_display(Scroll::Delta(delta));
+        g.selection = None;
+        g.bump();
+    }
+
+    pub fn scroll_page(&self, up: bool) {
+        let mut g = self.inner.lock();
+        g.term
+            .scroll_display(if up { Scroll::PageUp } else { Scroll::PageDown });
+        g.selection = None;
+        g.bump();
+    }
+
+    pub fn scroll_to_bottom(&self) {
+        let mut g = self.inner.lock();
+        if g.term.grid().display_offset() == 0 {
+            return;
+        }
+        g.term.scroll_display(Scroll::Bottom);
+        g.bump();
+    }
+
+    pub fn bracketed_paste(&self) -> bool {
+        self.inner
+            .lock()
+            .term
+            .mode()
+            .contains(TermMode::BRACKETED_PASTE)
+    }
+
+    pub fn set_selection(&self, anchor: CellPos, focus: CellPos) {
+        let mut g = self.inner.lock();
+        g.selection = Some(TermSelection { anchor, focus });
+        g.bump();
+    }
+
+    pub fn clear_selection(&self) {
+        let mut g = self.inner.lock();
+        if g.selection.take().is_some() {
+            g.bump();
+        }
+    }
+
+    pub fn selection(&self) -> Option<TermSelection> {
+        self.inner.lock().selection
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let g = self.inner.lock();
+        let sel = g.selection?;
+        let text = selected_text(&g.snapshot, sel);
+        if text.is_empty() { None } else { Some(text) }
+    }
+
+    pub fn select_word(&self, row: usize, col: usize) {
+        let mut g = self.inner.lock();
+        let line = g
+            .snapshot
+            .lines
+            .get(row)
+            .map(|l| l.text.as_str())
+            .unwrap_or("");
+        let (start, end) = word_at(line, col);
+        g.selection = Some(TermSelection {
+            anchor: CellPos { row, col: start },
+            focus: CellPos { row, col: end },
+        });
+        g.bump();
+    }
+
+    pub fn select_line(&self, row: usize) {
+        let mut g = self.inner.lock();
+        let line = g
+            .snapshot
+            .lines
+            .get(row)
+            .map(|l| l.text.as_str())
+            .unwrap_or("");
+        let (start, end) = line_bounds(line);
+        g.selection = Some(TermSelection {
+            anchor: CellPos { row, col: start },
+            focus: CellPos { row, col: end },
+        });
+        g.bump();
+    }
+
+    pub fn select_all_visible(&self) {
+        let mut g = self.inner.lock();
+        let rows = g.snapshot.rows.saturating_sub(1);
+        let cols = g.snapshot.cols.saturating_sub(1);
+        g.selection = Some(TermSelection {
+            anchor: CellPos { row: 0, col: 0 },
+            focus: CellPos {
+                row: rows,
+                col: cols,
+            },
+        });
+        g.bump();
     }
 
     pub fn process_id(&self) -> Option<u32> {
@@ -186,7 +306,9 @@ impl PaneInner {
 
     fn bump(&mut self) {
         self.revision = self.revision.wrapping_add(1);
-        self.snapshot = extract_visible(&self.term, self.revision);
+        let mut snap = extract_visible(&self.term, self.revision);
+        snap.selection = self.selection.and_then(view_selection);
+        self.snapshot = snap;
     }
 
     fn advance(&mut self, bytes: &[u8], pane_id: &str) {
@@ -206,6 +328,10 @@ impl PaneInner {
         // Feed original bytes so VTE still sees OSC it understands; stripped path is for noise-free display.
         self.parser.advance(&mut self.term, bytes);
         self.drain_events();
+        // Typing returns the view to the live screen, matching Windows Terminal.
+        if self.term.grid().display_offset() != 0 {
+            self.term.scroll_display(Scroll::Bottom);
+        }
         self.bump();
     }
 }
@@ -215,6 +341,8 @@ pub struct TermHub {
     profiles: Mutex<Vec<ShellProfile>>,
     default_profile: Mutex<String>,
     pty_system: Box<dyn PtySystem + Send>,
+    scrollback: Mutex<usize>,
+    waker: Arc<Mutex<Option<WakeFn>>>,
 }
 
 impl Default for TermHub {
@@ -232,7 +360,29 @@ impl TermHub {
             profiles: Mutex::new(profiles),
             default_profile: Mutex::new(default_profile),
             pty_system: native_pty_system(),
+            scrollback: Mutex::new(5_000),
+            waker: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub fn set_scrollback(&self, lines: u32) {
+        *self.scrollback.lock() = lines.clamp(100, 100_000) as usize;
+    }
+
+    pub fn set_waker(&self, waker: WakeFn) {
+        *self.waker.lock() = Some(waker);
+    }
+
+    pub fn revision_signature(&self) -> u64 {
+        let panes = self.panes.lock();
+        let mut sig = panes.len() as u64;
+        for (id, pane) in panes.iter() {
+            sig = sig.wrapping_mul(16777619) ^ pane.revision();
+            for b in id.as_bytes() {
+                sig = sig.wrapping_mul(16777619) ^ u64::from(*b);
+            }
+        }
+        sig
     }
 
     pub fn count(&self) -> usize {
@@ -277,13 +427,18 @@ impl TermHub {
         let resolved = resolve_profile(&profile);
         let cwd_path = resolve_spawn_cwd(cwd.unwrap_or(""));
 
+        let history = *self.scrollback.lock();
         let handle = spawn_pane(
             self.pty_system.as_ref(),
             PaneId::new(id.clone()),
             &resolved,
             cwd_path,
-            cols.max(1),
-            rows.max(1),
+            SpawnOpts {
+                cols: cols.max(1),
+                rows: rows.max(1),
+                history,
+                waker: self.waker.clone(),
+            },
         )?;
         let arc = Arc::new(handle);
         self.panes.lock().insert(id, arc.clone());
@@ -317,14 +472,26 @@ impl Drop for TermHub {
     }
 }
 
+struct SpawnOpts {
+    cols: u16,
+    rows: u16,
+    history: usize,
+    waker: Arc<Mutex<Option<WakeFn>>>,
+}
+
 fn spawn_pane(
     pty_system: &dyn PtySystem,
     id: PaneId,
     resolved: &ResolvedProfile,
     cwd: PathBuf,
-    cols: u16,
-    rows: u16,
+    opts: SpawnOpts,
 ) -> Result<PaneHandle> {
+    let SpawnOpts {
+        cols,
+        rows,
+        history,
+        waker,
+    } = opts;
     let pair = pty_system
         .openpty(PtySize {
             rows,
@@ -357,7 +524,7 @@ fn spawn_pane(
     let proxy = EventProxy { tx: event_tx };
     let geom = TermGeom::new(cols as usize, rows as usize);
     let config = TermConfig {
-        scrolling_history: 5_000,
+        scrolling_history: history,
         ..TermConfig::default()
     };
     let term = Term::new(config, &geom, proxy);
@@ -382,12 +549,16 @@ fn spawn_pane(
         child: Some(child),
         child_killer: killer,
         pid,
+        selection: None,
+        cols,
+        rows,
     }));
 
     let reader_inner = inner.clone();
     let reader_rev = rev.clone();
     let reader_alive = alive.clone();
     let reader_id = id.0.clone();
+    let reader_waker = waker.clone();
     let reader = thread::Builder::new()
         .name(format!("pty-{}", id.0))
         .spawn(move || {
@@ -401,6 +572,10 @@ fn spawn_pane(
                             let mut g = reader_inner.lock();
                             g.advance(&buf[..n], &reader_id);
                             reader_rev.store(g.revision, Ordering::Release);
+                            drop(g);
+                            if let Some(wake) = reader_waker.lock().clone() {
+                                wake();
+                            }
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -459,10 +634,69 @@ mod tests {
         panic!("process {pid} still alive after shutdown");
     }
 
+    fn wait_for_text(pane: &PaneHandle, needle: &str, tries: usize) -> bool {
+        for _ in 0..tries {
+            let snap = pane.snapshot();
+            if snap.lines.iter().any(|l| l.text.contains(needle)) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
     #[test]
     fn hub_starts_empty() {
         let hub = TermHub::new();
         assert_eq!(hub.count(), 0);
+    }
+
+    #[test]
+    fn key_echo_updates_snapshot() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("echo-latency").expect("spawn");
+        thread::sleep(Duration::from_millis(200));
+        let started = std::time::Instant::now();
+        pane.write(b"echo involvex-latency\r").expect("write");
+        assert!(
+            wait_for_text(&pane, "involvex-latency", 100),
+            "shell echo did not appear"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "echo took {:?}",
+            started.elapsed()
+        );
+        hub.kill("echo-latency");
+    }
+
+    #[test]
+    fn heavy_output_stays_readable() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("flood").expect("spawn");
+        thread::sleep(Duration::from_millis(200));
+        #[cfg(windows)]
+        pane.write(b"1..400 | ForEach-Object { $_ }\r")
+            .expect("write");
+        #[cfg(not(windows))]
+        pane.write(b"seq 1 400\n").expect("write");
+        assert!(wait_for_text(&pane, "400", 150), "flood tail missing");
+        pane.write(&[0x03]).expect("ctrl-c");
+        hub.kill("flood");
+    }
+
+    #[test]
+    fn resize_is_idempotent_when_size_unchanged() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("resize-same").expect("spawn");
+        pane.resize(80, 24).expect("resize");
+        let rev = pane.snapshot().revision;
+        pane.resize(80, 24).expect("resize again");
+        assert_eq!(pane.snapshot().revision, rev);
+        pane.resize(100, 30).expect("grow");
+        assert_ne!(pane.snapshot().revision, rev);
+        assert_eq!(pane.size(), (100, 30));
+        hub.kill("resize-same");
     }
 
     #[test]

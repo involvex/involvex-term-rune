@@ -35,11 +35,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let find_bar = find::mount(s, k);
 
     let workspace = if let Some(tab) = s.tabs.get(s.active_tab) {
-        grid::pane_layout(k, s, &tab.root)
+        col()
             .key("workspace")
             .w_full()
             .grow(1.0)
             .min_h(0.0)
+            .child(grid::pane_layout(k, s, &tab.root).w_full().h_full())
     } else {
         el().key("workspace").w_full().grow(1.0).fill(k.c.layer_01)
     };
@@ -70,7 +71,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
     let body = body.child(tabs::hairline(k.c.border_muted)).child(foot);
 
-    rune_kit::root(body, layer)
+    rune_kit::root(body, layer).on_paste(|st: &mut State, text: &str, _tx: &mut Tx| {
+        // Rune delivers clipboard paste to the root handler, not to a child pane.
+        if st.settings_open || st.palette_open || st.find_open {
+            return;
+        }
+        if let Some(id) = st.focused_pane_id() {
+            grid::paste_into(st, &id, text);
+        }
+    })
 }
 
 fn global_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {

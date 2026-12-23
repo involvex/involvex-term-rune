@@ -1,15 +1,16 @@
 # Roadmap — involvex-term-rune
 
-Stand: 22.12.2026. Daily-Driver-Ziel: Rune-Terminal soll Windows Terminal ersetzen.
+Stand: 23.12.2026. Daily-Driver-Ziel: Rune-Terminal soll Windows Terminal ersetzen.
 
 Die volle Phasenliste liegt in der Produkt-Roadmap. Diese Datei ist der Repo-Stand für Agenten.
 
 ## Rune pin
 
 - Git: `https://github.com/anomalyco/rune`
-- Rev: `cfb58d28f7ac4e3633835bc3104ff0ae0c290b81`
-- `rune`, `rune-kit`, `rune-theme-opencode` und jedes `[patch.crates-io]` teilen URL + rev.
-- Bump: alle `rev`-Felder zusammen ändern, Patch-Liste aus dem Root-`Cargo.toml` jener Revision holen, dann `rune check --pins-only` und `pwsh -File scripts/check-rune-pins.ps1`.
+- Rev: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`
+- `rune`, `rune-kit`, `rune-theme-opencode` und jedes verbleibende `[patch.crates-io]` teilen URL + rev.
+- Bump: alle `rev`-Felder zusammen ändern, Patch-Liste aus dem Root-`Cargo.toml` jener Revision holen (oder `rune pins sync --rev <sha>`), dann `rune check --pins-only` und `pwsh -File scripts/check-rune-pins.ps1`.
+- Diese Revision vendort `naga`, `parley_engine`, `sctk-adwaita`, `wgpu-hal` und `winit` nicht mehr.
 
 ## Phase 0 — Basis härten
 
@@ -21,7 +22,7 @@ Akzeptanz: Clean Build auf frischer Maschine, kein Zombie-pwsh nach Schließen.
 
 ## Phase 1 — Feel & Rendering
 
-Noch nicht umbauen. Audit nach Phase 0: [AUDIT-phase1.md](AUDIT-phase1.md).
+Audit nach den Feel-Merges: [AUDIT-phase1.md](AUDIT-phase1.md). Code für Wake, Scrollback, Selektion, Cursor, Schrift und Control-Bytes liegt auf `main`. Das 8-Punkte-Feel-Gate gegen Windows Terminal ist noch offen.
 
 - Eingabe-Latenz (Key → Glyph)
 - Rendering unter Heavy Output

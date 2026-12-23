@@ -5,6 +5,7 @@
 - `rune dev` — desktop hot reload / watch-and-restart
 - `rune check` — verify pins and `cargo check`
 - `rune check --pins-only` — fail if rune URL/rev pins drift
+- `rune pins sync --rev <sha>` — bump rune crates together and refresh `.rune-pin.json`
 - `pwsh -File scripts/check-rune-pins.ps1` — same pin check without the rune CLI
 - `cargo test -p term -p session -p app --locked` — unit + headless shell tests
 - `cargo build --workspace --locked` — reproducible workspace build
@@ -21,7 +22,7 @@
 
 ## Conventions
 
-- Keep `rune`, `rune-kit`, `rune-theme-opencode`, and every `[patch.crates-io]` entry on one URL + rev (`https://github.com/anomalyco/rune` @ `cfb58d28f7ac4e3633835bc3104ff0ae0c290b81`). Bump every `rev` together; see `docs/ROADMAP.md`.
+- Keep `rune`, `rune-kit`, `rune-theme-opencode`, and every remaining `[patch.crates-io]` entry on one URL + rev (`https://github.com/anomalyco/rune` @ `080b6271e3f0d3e15b2d7c0a718265217a6a8084`). Bump every `rev` together (`rune pins sync --rev <sha>`); see `docs/ROADMAP.md`. This pin vendors no crates-io patches.
 - Prefer `rune_theme_opencode::kit` semantic colors for chrome; terminal grid uses settings theme (`#1e1e1e` / `#cccccc`).
 - Pad with `Cx::safe_area()` and `Cx::keyboard_inset()`.
 - Never `pty.write` shell init into a live session — inject OSC hooks via spawn args.
@@ -30,7 +31,7 @@
 ## Gotchas
 
 - On Windows, stock `dx` often falls back to watch-and-restart; `RUNE_DX` can point at a patched binary.
-- `rune check --pins-only` uses the installed CLI's own Rune tree. If the CLI is newer than the repo pin, it can false-fail on `[patch.crates-io]`. Trust `scripts/check-rune-pins.ps1` plus the pinned rev's root `Cargo.toml`.
+- `rune check --pins-only` reads required `[patch.crates-io]` from the CLI tree or `--rune-manifest`. Keep the repo pin on a rev whose root `Cargo.toml` patch list matches `.rune-pin.json`. Trust `scripts/check-rune-pins.ps1` plus that rev's root `Cargo.toml`.
 - Prefer shared `CARGO_TARGET_DIR`; avoid `[build] target-dir` in `.cargo/config.toml`.
 - Pane budgets: 10 tabs / 20 panes / 6 per tab / hard cap 24 live PTYs.
 - Adding fields on `State` restarts under `rune dev`; keep grid data behind `Arc` handles.
@@ -39,7 +40,7 @@
 
 ## Current work
 
-- Phase 0 and Phase 1 feel/rendering are on `main` (`docs/ROADMAP.md`, `docs/AUDIT-phase1.md`). Existing chrome: Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P); find (`⌘F` / Ctrl+Shift+F); snippet editor. Ctrl+L / Ctrl+G / Ctrl+P / Tab stay with the shell.
+- Phase 0 and Phase 1 code are on `main`; the 8-point feel-gate is still open (`docs/AUDIT-phase1.md`). Existing chrome: Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P); find (`⌘F` / Ctrl+Shift+F); snippet editor. Ctrl+L / Ctrl+G / Ctrl+P / Tab stay with the shell. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
 
 ## Learned preferences
 

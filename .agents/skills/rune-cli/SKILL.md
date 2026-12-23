@@ -26,9 +26,9 @@ On Windows, stock `dx` 0.7.10 often falls back to watch-and-restart. Prefer that
 
 When bumping:
 
-1. Change every `rev` together.
-2. Refresh the patch crate list from that revision's root `Cargo.toml`.
-3. Run `rune check --pins-only`.
+1. Change every `rev` together (`rune pins sync --rev <sha>`).
+2. Refresh the patch crate list from that revision's root `Cargo.toml`. Drop entries Rune no longer patches.
+3. Run `rune check --pins-only` and `pwsh -File scripts/check-rune-pins.ps1`.
 
 ## Config
 

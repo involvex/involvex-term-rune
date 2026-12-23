@@ -20,12 +20,12 @@ Not yet: Store/MSIX, Explorer menu, Node plugins, tray/quake.
 
 ## Rune pin
 
-Rune is pre-release. This repo pins `rune`, `rune-kit`, `rune-theme-opencode`, and every `[patch.crates-io]` entry to one git URL and rev:
+Rune is pre-release. This repo pins `rune`, `rune-kit`, `rune-theme-opencode`, and every remaining `[patch.crates-io]` entry to one git URL and rev:
 
 - URL: `https://github.com/anomalyco/rune`
-- Rev: `cfb58d28f7ac4e3633835bc3104ff0ae0c290b81`
+- Rev: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`
 
-Do not bump a single crate. Change every `rev` together, refresh the patch list from that revision's root `Cargo.toml`, then run `rune check --pins-only` and `pwsh -File scripts/check-rune-pins.ps1`.
+Do not bump a single crate. Change every `rev` together, refresh the patch list from that revision's root `Cargo.toml` (or `rune pins sync --rev <sha>`), then run `rune check --pins-only` and `pwsh -File scripts/check-rune-pins.ps1`. This revision no longer vendors `naga`, `parley_engine`, `sctk-adwaita`, `wgpu-hal`, or `winit`.
 
 ## Develop
 

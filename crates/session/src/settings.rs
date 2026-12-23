@@ -18,8 +18,10 @@ pub struct ThemeSettings {
     pub font_family: String,
     #[serde(default = "default_font_size", rename = "fontSize")]
     pub font_size: f32,
-    #[serde(default, rename = "fontFallback")]
+    #[serde(default = "default_font_fallback", rename = "fontFallback")]
     pub font_fallback: String,
+    #[serde(default)]
+    pub ligatures: bool,
 }
 
 fn default_bg() -> String {
@@ -29,10 +31,13 @@ fn default_fg() -> String {
     "#cccccc".into()
 }
 fn default_font() -> String {
-    "IBM Plex Mono".into()
+    "Consolas".into()
 }
 fn default_font_size() -> f32 {
-    14.0
+    11.0
+}
+fn default_font_fallback() -> String {
+    "Cascadia Mono, Lucida Console, DejaVu Sans Mono, Symbols Nerd Font Mono, Noto Color Emoji".into()
 }
 
 impl Default for ThemeSettings {
@@ -42,7 +47,8 @@ impl Default for ThemeSettings {
             fg: default_fg(),
             font_family: default_font(),
             font_size: default_font_size(),
-            font_fallback: String::new(),
+            font_fallback: default_font_fallback(),
+            ligatures: false,
         }
     }
 }
@@ -189,8 +195,23 @@ pub struct TerminalSettings {
     pub scrollback: u32,
     #[serde(default = "default_true")]
     pub scrollbar: bool,
+    #[serde(default = "default_true", rename = "copyOnSelect")]
+    pub copy_on_select: bool,
+    #[serde(default = "default_cursor_style", rename = "cursorStyle")]
+    pub cursor_style: String,
+    #[serde(default = "default_true", rename = "cursorBlink")]
+    pub cursor_blink: bool,
+    #[serde(default = "default_cursor_color", rename = "cursorColor")]
+    pub cursor_color: String,
     #[serde(default)]
     pub snippets: Vec<CommandSnippet>,
+}
+
+fn default_cursor_style() -> String {
+    "block".into()
+}
+fn default_cursor_color() -> String {
+    "#06D700".into()
 }
 
 fn default_scrollback() -> u32 {
@@ -204,6 +225,10 @@ impl Default for TerminalSettings {
             default_profile_id: String::new(),
             scrollback: default_scrollback(),
             scrollbar: true,
+            copy_on_select: true,
+            cursor_style: default_cursor_style(),
+            cursor_blink: true,
+            cursor_color: default_cursor_color(),
             snippets: Vec::new(),
         }
     }

@@ -1,0 +1,39 @@
+# Changelog
+
+## [0.1.0] - 2026-12-26
+
+### Features
+- feat: add Windows GUI launch, icons, and Settings parity
+- feat: render scrollback, selection, and pane focus in the grid
+- feat: default terminal font, cursor, and copy-on-select
+- feat: wake the UI from PTY output and add scrollback selection
+- feat: version settings, session, and shell-memory schemas
+- feat: write panic and reader crash logs
+- feat: add OSC 633 shell memory to the palette
+- feat: add palette Add snippet templates
+- feat: add find-in-terminal and snippet settings editor
+- feat: add Ctrl+Shift+P command palette
+- feat: initial Rune desktop MVP with in-app settings
+
+### Fixes
+- fix: close Phase 1 feel gaps for theme, keys, clipboard, and settings
+- fix: keep cursor blink alive and show full settings tabs
+- fix: align terminal glyphs to measured cell width
+- fix: reap ConPTY children when panes and the hub drop
+
+### Docs
+- docs: refresh the Phase 1 feel audit
+- docs: audit Phase 1 feel and rendering gaps
+- docs: pin and document the Rune revision
+
+### Tests
+- test: keep Ctrl+L/G/P and Tab with the shell
+
+### Maintenance
+- ci: adapt release scripts and workflow for Involvex Term
+- chore(rune): bump pin to 080b6271 and drop stale crate patches
+- ci: run build, clippy, and test on Linux and Windows
+
+### Other
+- style(palette): reformat RunSnippet enum variant
+- style: format assertions

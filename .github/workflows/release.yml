@@ -1,0 +1,204 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing v* tag to build and publish
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  meta:
+    name: Resolve tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - name: Resolve tag
+        id: tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *)
+              echo "Tag must look like v0.1.0 (got: $TAG)" >&2
+              exit 1
+              ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Build Windows
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Rune pins
+        shell: pwsh
+        run: ./scripts/check-rune-pins.ps1
+
+      - name: Verify crate version matches tag
+        shell: pwsh
+        run: |
+          $toml = Get-Content -Raw Cargo.toml
+          if ($toml -notmatch '(?ms)\[workspace\.package\][^\[]*?^version\s*=\s*"([^"]+)"') {
+            throw "Could not read [workspace.package].version from Cargo.toml"
+          }
+          $expected = "${{ needs.meta.outputs.version }}"
+          if ($Matches[1] -ne $expected) {
+            throw "Tag ${{ needs.meta.outputs.tag }} does not match workspace version $($Matches[1])"
+          }
+
+      - name: Build desktop release binary
+        run: cargo build --release --locked -p desktop --bin involvex-term
+
+      - name: Stage release asset
+        shell: bash
+        run: |
+          cp target/release/involvex-term.exe involvex-term-windows-x64.exe
+          sha256sum involvex-term-windows-x64.exe > involvex-term-windows-x64.exe.sha256
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: involvex-term-windows-x64
+          path: |
+            involvex-term-windows-x64.exe
+            involvex-term-windows-x64.exe.sha256
+          if-no-files-found: error
+
+  linux:
+    name: Build Linux
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Rune pins
+        shell: pwsh
+        run: ./scripts/check-rune-pins.ps1
+
+      - name: Verify crate version matches tag
+        shell: pwsh
+        run: |
+          $toml = Get-Content -Raw Cargo.toml
+          if ($toml -notmatch '(?ms)\[workspace\.package\][^\[]*?^version\s*=\s*"([^"]+)"') {
+            throw "Could not read [workspace.package].version from Cargo.toml"
+          }
+          $expected = "${{ needs.meta.outputs.version }}"
+          if ($Matches[1] -ne $expected) {
+            throw "Tag ${{ needs.meta.outputs.tag }} does not match workspace version $($Matches[1])"
+          }
+
+      - name: Build desktop release binary
+        run: cargo build --release --locked -p desktop --bin involvex-term
+
+      - name: Stage release asset
+        run: |
+          cp target/release/involvex-term involvex-term-linux-x64
+          chmod +x involvex-term-linux-x64
+          sha256sum involvex-term-linux-x64 > involvex-term-linux-x64.sha256
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: involvex-term-linux-x64
+          path: |
+            involvex-term-linux-x64
+            involvex-term-linux-x64.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [meta, windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: involvex-term-windows-x64
+
+      - name: Download Linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: involvex-term-linux-x64
+
+      - name: Collect release notes
+        id: notes
+        shell: bash
+        run: |
+          VERSION="${{ needs.meta.outputs.version }}"
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          if [ -f CHANGELOG.md ]; then
+            awk -v version="$VERSION" '
+              BEGIN { header = "## [" version "]" }
+              index($0, header) == 1 { printing=1 }
+              printing && index($0, "## [") == 1 && index($0, header) != 1 { exit }
+              printing { print }
+            ' CHANGELOG.md > "$NOTES"
+          fi
+          if [ ! -s "$NOTES" ]; then
+            printf 'Involvex Term %s\n' "${{ needs.meta.outputs.tag }}" > "$NOTES"
+          fi
+          echo "path=$NOTES" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: Involvex Term ${{ needs.meta.outputs.tag }}
+          body_path: ${{ steps.notes.outputs.path }}
+          fail_on_unmatched_files: true
+          files: |
+            involvex-term-windows-x64.exe
+            involvex-term-windows-x64.exe.sha256
+            involvex-term-linux-x64
+            involvex-term-linux-x64.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

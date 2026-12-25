@@ -37,7 +37,10 @@ rune dev
 cargo build --workspace --locked
 cargo clippy --workspace --locked -- -D warnings
 cargo test -p term -p session -p app --locked
+pwsh -File scripts/release.ps1 -DryRun
 ```
+
+A `v*` tag builds `involvex-term` and publishes Windows/Linux binaries on the GitHub Release.
 
 ## Layout
 

@@ -11,6 +11,8 @@
 - `cargo build --workspace --locked` — reproducible workspace build
 - `cargo clippy --workspace --locked -- -D warnings` — CI lint gate
 - `cargo run -p desktop` — run without hot patch
+- `pwsh -File scripts/release.ps1` — bump version, changelog, tag, and push a GitHub release
+- `pwsh -File scripts/release.ps1 -DryRun` — print the next release without writing files
 
 ## Layout
 

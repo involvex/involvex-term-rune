@@ -6,7 +6,7 @@ use rune::{
 };
 use rune_kit::Kit;
 use session::{PaneNode, SplitDir, layout_panes, update_split_ratio};
-use term::{CellPos, Rgb8, ViewSelection};
+use term::{CellPos, Rgb8, ThemeColors, ViewSelection};
 
 use crate::State;
 
@@ -22,11 +22,10 @@ fn intern_family(list: &str) -> Family {
     Family::Named(leaked)
 }
 
-pub fn term_font(s: &State) -> TextStyle {
-    let size = s.settings.theme.font_size.clamp(8.0, 32.0);
+pub fn font_stack(s: &State) -> String {
     let family = s.settings.theme.font_family.trim();
     let fallback = s.settings.theme.font_fallback.trim();
-    let list = if family.is_empty() && fallback.is_empty() {
+    if family.is_empty() && fallback.is_empty() {
         "Consolas, Cascadia Mono, Lucida Console".to_string()
     } else if fallback.is_empty() {
         family.to_string()
@@ -34,7 +33,12 @@ pub fn term_font(s: &State) -> TextStyle {
         fallback.to_string()
     } else {
         format!("{family}, {fallback}")
-    };
+    }
+}
+
+pub fn term_font(s: &State) -> TextStyle {
+    let size = s.settings.theme.font_size.clamp(8.0, 32.0);
+    let list = font_stack(s);
     let mut style = TextStyle::new(size, 450.0)
         .lh((size * 1.3).round())
         .family(intern_family(&list));
@@ -42,6 +46,10 @@ pub fn term_font(s: &State) -> TextStyle {
         style = style.features("'liga' 0, 'calt' 0");
     }
     style
+}
+
+pub fn theme_colors(s: &State) -> ThemeColors {
+    ThemeColors::from_hex(&s.settings.theme.fg, &s.settings.theme.bg)
 }
 
 pub fn cell_size(s: &State) -> (f32, f32) {
@@ -298,8 +306,20 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
         .on_drag(move |st: &mut State, drag: &mut Drag, tx: &mut Tx| {
             handle_drag(st, &pid_drag, drag, tx);
         })
-        .on_secondary_press_local(move |st: &mut State, p, _tx: &mut Tx| {
+        .on_secondary_press_local(move |st: &mut State, p, tx: &mut Tx| {
             st.focus_pane(pid_menu.clone());
+            if tx.mods().shift {
+                st.term_menu = None;
+                if let Some(handle) = st.hub.get(&pid_menu)
+                    && let Some(text) = handle.selected_text()
+                {
+                    tx.copy(text);
+                    handle.clear_selection();
+                } else {
+                    tx.request_paste();
+                }
+                return;
+            }
             st.term_menu = Some(crate::TermMenu {
                 pane_id: pid_menu.clone(),
                 x: p.x,
@@ -388,15 +408,19 @@ fn context_menu(k: &Kit, pane_id: &str, x: f32, y: f32) -> El {
     let pid_copy = pane_id.to_string();
     let pid_paste = pane_id.to_string();
     let pid_all = pane_id.to_string();
+    let pid_clear = pane_id.to_string();
     col()
         .key(format!("pane-{pane_id}-menu"))
         .absolute(x, y)
-        .w(140.0)
+        .w(176.0)
         .fill(k.c.layer_02)
         .border(1.0, k.c.border_muted)
         .child(menu_item(k, "Copy", move |st, tx| {
             if let Some(text) = st.hub.get(&pid_copy).and_then(|h| h.selected_text()) {
                 tx.copy(text);
+                if let Some(handle) = st.hub.get(&pid_copy) {
+                    handle.clear_selection();
+                }
             }
             st.term_menu = None;
         }))
@@ -411,6 +435,24 @@ fn context_menu(k: &Kit, pane_id: &str, x: f32, y: f32) -> El {
             }
             st.term_menu = None;
         }))
+        .child(menu_item(k, "Clear buffer", move |st, _tx| {
+            if let Some(handle) = st.hub.get(&pid_clear) {
+                handle.clear_buffer();
+            }
+            st.term_menu = None;
+        }))
+        .child(menu_item(k, "Split right", |st, _tx| {
+            st.split_focused(SplitDir::Vertical);
+            st.term_menu = None;
+        }))
+        .child(menu_item(k, "Split down", |st, _tx| {
+            st.split_focused(SplitDir::Horizontal);
+            st.term_menu = None;
+        }))
+        .child(menu_item(k, "Close pane", |st, _tx| {
+            st.close_focused_pane();
+            st.term_menu = None;
+        }))
 }
 
 fn menu_item(k: &Kit, label: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
@@ -418,6 +460,9 @@ fn menu_item(k: &Kit, label: &str, action: impl Fn(&mut State, &mut Tx) + 'stati
         .font(TextStyle::new(12.0, 440.0).lh(18.0))
         .color(k.c.text_base)
         .key(format!("term-menu-{label}"))
+        .w_full()
+        .px(10.0)
+        .py(6.0)
         .hit()
         .on_press(action)
 }
@@ -460,6 +505,7 @@ fn handle_drag(st: &mut State, pane_id: &str, drag: &Drag, tx: &mut Tx) {
                 && let Some(text) = handle.selected_text()
             {
                 tx.copy(text);
+                handle.clear_selection();
             }
         }
     }
@@ -633,11 +679,7 @@ fn rgb_to_color(c: Rgb8) -> Color {
 }
 
 fn parse_hex(s: &str) -> Option<u32> {
-    let s = s.trim().trim_start_matches('#');
-    if s.len() != 6 {
-        return None;
-    }
-    u32::from_str_radix(s, 16).ok()
+    term::parse_hex_rgb(s).map(Rgb8::to_srgb_u32)
 }
 
 fn chrome_owns_key(ev: &KeyEvent) -> bool {
@@ -679,6 +721,10 @@ fn handle_term_key(st: &mut State, pane_id: &str, ev: &KeyEvent, tx: &mut Tx) ->
     if chrome_owns_key(ev) {
         return false;
     }
+    if matches!(ev.key, Key::Escape) && st.term_menu.is_some() {
+        st.term_menu = None;
+        return true;
+    }
     if matches!(ev.key, Key::Command('f')) && ev.mods.cmd && ev.mods.shift && !ev.mods.alt {
         st.open_find();
         return true;
@@ -700,10 +746,13 @@ fn handle_term_key(st: &mut State, pane_id: &str, ev: &KeyEvent, tx: &mut Tx) ->
     }
 
     // Windows Terminal copy: Ctrl+C copies with selection, else sends ^C.
-    if matches!(ev.key, Key::Command('c')) && ev.mods.cmd && !ev.mods.shift {
-        if let Some(sel) = handle.selected_text() {
-            tx.copy(sel);
-            handle.clear_selection();
+    // Ctrl+Shift+C always copies.
+    if matches!(ev.key, Key::Command('c')) && ev.mods.cmd && !ev.mods.alt {
+        if ev.mods.shift || handle.selected_text().is_some() {
+            if let Some(sel) = handle.selected_text() {
+                tx.copy(sel);
+                handle.clear_selection();
+            }
             return true;
         }
         handle.scroll_to_bottom();
@@ -718,7 +767,11 @@ fn handle_term_key(st: &mut State, pane_id: &str, ev: &KeyEvent, tx: &mut Tx) ->
         return false;
     }
 
-    let bytes = key_to_bytes(ev);
+    let bytes = if handle.app_cursor() {
+        key_to_bytes_mode(ev, true)
+    } else {
+        key_to_bytes(ev)
+    };
     if bytes.is_empty() {
         return false;
     }
@@ -728,6 +781,10 @@ fn handle_term_key(st: &mut State, pane_id: &str, ev: &KeyEvent, tx: &mut Tx) ->
 }
 
 pub fn key_to_bytes(ev: &KeyEvent) -> Vec<u8> {
+    key_to_bytes_mode(ev, false)
+}
+
+pub fn key_to_bytes_mode(ev: &KeyEvent, app_cursor: bool) -> Vec<u8> {
     if let Key::Command(c) = ev.key
         && ev.mods.cmd
         && !ev.mods.alt
@@ -737,30 +794,96 @@ pub fn key_to_bytes(ev: &KeyEvent) -> Vec<u8> {
             return vec![(ch as u8) & 0x1f];
         }
     }
+
+    let mods = ev.mods;
+    let modified = mods.shift || mods.alt || mods.cmd || mods.ctrl;
+    match &ev.key {
+        Key::Up => return cursor_key(b'A', modified, app_cursor, mods),
+        Key::Down => return cursor_key(b'B', modified, app_cursor, mods),
+        Key::Right => return cursor_key(b'C', modified, app_cursor, mods),
+        Key::Left => return cursor_key(b'D', modified, app_cursor, mods),
+        Key::Home => return cursor_key(b'H', modified, app_cursor, mods),
+        Key::End => return cursor_key(b'F', modified, app_cursor, mods),
+        Key::Insert => return tilde_key(2, mods),
+        Key::Delete => return tilde_key(3, mods),
+        Key::PageUp => return tilde_key(5, mods),
+        Key::PageDown => return tilde_key(6, mods),
+        Key::Function(n) => return function_key(*n, mods),
+        Key::Backspace if mods.cmd || mods.ctrl => return vec![0x08],
+        _ => {}
+    }
+
     let mut bytes = match &ev.key {
         Key::Text(s) => s.as_bytes().to_vec(),
         Key::Enter => b"\r".to_vec(),
         Key::Backspace => b"\x7f".to_vec(),
-        Key::Tab if ev.mods.shift => b"\x1b[Z".to_vec(),
+        Key::Tab if mods.shift => b"\x1b[Z".to_vec(),
         Key::Tab => b"\t".to_vec(),
         Key::Escape => b"\x1b".to_vec(),
-        Key::Up => b"\x1b[A".to_vec(),
-        Key::Down => b"\x1b[B".to_vec(),
-        Key::Right => b"\x1b[C".to_vec(),
-        Key::Left => b"\x1b[D".to_vec(),
-        Key::Home => b"\x1b[H".to_vec(),
-        Key::End => b"\x1b[F".to_vec(),
-        Key::Delete => b"\x1b[3~".to_vec(),
-        Key::PageUp => b"\x1b[5~".to_vec(),
-        Key::PageDown => b"\x1b[6~".to_vec(),
         _ => Vec::new(),
     };
-    if ev.mods.alt && !bytes.is_empty() && !matches!(ev.key, Key::Command(_)) {
+    if mods.alt && !bytes.is_empty() && !matches!(ev.key, Key::Command(_)) {
         let mut prefixed = vec![0x1b];
         prefixed.append(&mut bytes);
         return prefixed;
     }
     bytes
+}
+
+fn modifier_code(mods: rune::Mods) -> u8 {
+    1 + u8::from(mods.shift) + (u8::from(mods.alt) << 1) + (u8::from(mods.cmd || mods.ctrl) << 2)
+}
+
+fn cursor_key(final_byte: u8, modified: bool, app_cursor: bool, mods: rune::Mods) -> Vec<u8> {
+    if !modified && app_cursor {
+        return vec![0x1b, b'O', final_byte];
+    }
+    let m = modifier_code(mods);
+    if m == 1 {
+        vec![0x1b, b'[', final_byte]
+    } else {
+        format!("\x1b[1;{m}{}", final_byte as char).into_bytes()
+    }
+}
+
+fn tilde_key(n: u8, mods: rune::Mods) -> Vec<u8> {
+    let m = modifier_code(mods);
+    if m == 1 {
+        format!("\x1b[{n}~").into_bytes()
+    } else {
+        format!("\x1b[{n};{m}~").into_bytes()
+    }
+}
+
+fn function_key(n: u8, mods: rune::Mods) -> Vec<u8> {
+    let m = modifier_code(mods);
+    match n {
+        1..=4 => {
+            let fin = b'P' + (n - 1);
+            if m == 1 {
+                vec![0x1b, b'O', fin]
+            } else {
+                format!("\x1b[1;{m}{}", fin as char).into_bytes()
+            }
+        }
+        5 => tilde_n(15, m),
+        6 => tilde_n(17, m),
+        7 => tilde_n(18, m),
+        8 => tilde_n(19, m),
+        9 => tilde_n(20, m),
+        10 => tilde_n(21, m),
+        11 => tilde_n(23, m),
+        12 => tilde_n(24, m),
+        _ => Vec::new(),
+    }
+}
+
+fn tilde_n(n: u8, m: u8) -> Vec<u8> {
+    if m == 1 {
+        format!("\x1b[{n}~").into_bytes()
+    } else {
+        format!("\x1b[{n};{m}~").into_bytes()
+    }
 }
 
 #[cfg(test)]
@@ -830,5 +953,56 @@ mod tests {
             }
         })));
         assert!(!chrome_owns_key(&ev(Key::Tab, Mods::NONE)));
+    }
+
+    fn ctrl_mods() -> Mods {
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::NONE
+        }
+    }
+
+    #[test]
+    fn psreadline_motion_keys_are_encoded() {
+        assert_eq!(
+            key_to_bytes(&ev(Key::Left, ctrl_mods())),
+            b"\x1b[1;5D".to_vec()
+        );
+        assert_eq!(
+            key_to_bytes(&ev(Key::Right, ctrl_mods())),
+            b"\x1b[1;5C".to_vec()
+        );
+        assert_eq!(key_to_bytes(&ev(Key::Backspace, ctrl_mods())), vec![0x08]);
+        assert_eq!(
+            key_to_bytes_mode(&ev(Key::Up, Mods::NONE), true),
+            b"\x1bOA".to_vec()
+        );
+        assert_eq!(
+            key_to_bytes(&ev(Key::Function(5), Mods::NONE)),
+            b"\x1b[15~".to_vec()
+        );
+        assert_eq!(
+            key_to_bytes(&ev(Key::Command('l'), ctrl_mods())),
+            vec![0x0c]
+        );
+        assert_eq!(key_to_bytes(&ev(Key::Tab, Mods::NONE)), vec![b'\t']);
+    }
+
+    #[test]
+    fn font_stack_keeps_quoted_css_families() {
+        let mut state = State::default();
+        state.settings.theme.font_family = "'Cascadia Code', Consolas, monospace".into();
+        state.settings.theme.font_fallback =
+            "'JetBrainsMono Nerd Font', 'FiraCode Nerd Font', monospace".into();
+        let stack = font_stack(&state);
+        assert!(stack.contains("Cascadia Code"), "{stack}");
+        assert!(stack.contains("JetBrainsMono Nerd Font"), "{stack}");
+        state.settings.theme.font_size = 15.0;
+        let (cw, ch) = cell_size(&state);
+        assert!(cw > 4.0 && ch >= 15.0, "cell {cw}x{ch} at size 15");
+        let font = term_font(&state);
+        let (umlaut_w, _) = rune::text::measure("äöüÄÖÜß", &[], font, None);
+        assert!(umlaut_w > 0.0, "umlauts should shape");
     }
 }

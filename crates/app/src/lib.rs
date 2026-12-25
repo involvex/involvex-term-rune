@@ -139,7 +139,9 @@ pub struct State {
     pub edit_bg: TextEdit,
     pub edit_fg: TextEdit,
     pub edit_font_family: TextEdit,
+    pub edit_font_fallback: TextEdit,
     pub edit_font_size: TextEdit,
+    pub edit_scrollback: TextEdit,
     pub edit_start_dir: TextEdit,
     pub snippet_edits: Vec<SnippetEdit>,
     pub palette_open: bool,
@@ -165,6 +167,7 @@ pub struct State {
     pub split_sizes: std::collections::HashMap<String, (f32, f32)>,
     pub pane_pixels: std::collections::HashMap<String, (f32, f32)>,
     pub pane_focus_pending: bool,
+    pub pending_close_tab: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -194,12 +197,18 @@ impl Default for State {
         let settings = loaded.settings;
         #[allow(clippy::arc_with_non_send_sync)]
         let hub = Arc::new(TermHub::new());
+        hub.set_theme_colors(term::ThemeColors::from_hex(
+            &settings.theme.fg,
+            &settings.theme.bg,
+        ));
         Self {
             hub,
             edit_bg: TextEdit::new(settings.theme.bg.clone()),
             edit_fg: TextEdit::new(settings.theme.fg.clone()),
             edit_font_family: TextEdit::new(settings.theme.font_family.clone()),
+            edit_font_fallback: TextEdit::new(settings.theme.font_fallback.clone()),
             edit_font_size: TextEdit::new(format!("{}", settings.theme.font_size as i32)),
+            edit_scrollback: TextEdit::new(format!("{}", settings.terminal.scrollback)),
             edit_start_dir: TextEdit::new(settings.terminal.start_dir.clone()),
             snippet_edits: settings
                 .terminal
@@ -241,6 +250,7 @@ impl Default for State {
             split_sizes: std::collections::HashMap::new(),
             pane_pixels: std::collections::HashMap::new(),
             pane_focus_pending: true,
+            pending_close_tab: None,
         }
     }
 }
@@ -252,6 +262,8 @@ impl State {
         }
         self.bootstrapped = true;
         self.hub.set_scrollback(self.settings.terminal.scrollback);
+        self.hub
+            .set_theme_colors(crate::ui::grid::theme_colors(self));
         let start = if self.settings.terminal.start_dir.trim().is_empty() {
             None
         } else {
@@ -548,7 +560,9 @@ impl State {
         self.edit_bg = TextEdit::new(self.settings.theme.bg.clone());
         self.edit_fg = TextEdit::new(self.settings.theme.fg.clone());
         self.edit_font_family = TextEdit::new(self.settings.theme.font_family.clone());
+        self.edit_font_fallback = TextEdit::new(self.settings.theme.font_fallback.clone());
         self.edit_font_size = TextEdit::new(format!("{}", self.settings.theme.font_size as i32));
+        self.edit_scrollback = TextEdit::new(format!("{}", self.settings.terminal.scrollback));
         self.edit_start_dir = TextEdit::new(self.settings.terminal.start_dir.clone());
         self.snippet_edits = self
             .settings
@@ -614,12 +628,57 @@ impl State {
         if !font.is_empty() {
             self.settings.theme.font_family = font.to_string();
         }
+        self.settings.theme.font_fallback = self.edit_font_fallback.text.trim().to_string();
         if let Ok(size) = self.edit_font_size.text.trim().parse::<f32>() {
             self.settings.theme.font_size = size.clamp(8.0, 32.0);
         }
+        if let Ok(lines) = self.edit_scrollback.text.trim().parse::<u32>() {
+            self.settings.terminal.scrollback = lines.clamp(100, 100_000);
+            self.hub.set_scrollback(self.settings.terminal.scrollback);
+        }
         self.settings.terminal.start_dir = self.edit_start_dir.text.trim().to_string();
         self.apply_snippet_edits();
+        self.hub
+            .set_theme_colors(crate::ui::grid::theme_colors(self));
         self.persist_settings();
+    }
+
+    /// Apply Appearance fields immediately so the grid tracks Settings without waiting for Save.
+    pub fn apply_theme_live(&mut self) -> bool {
+        let mut changed = false;
+        let bg = self.edit_bg.text.trim();
+        if term::parse_hex_rgb(bg).is_some() && self.settings.theme.bg != bg {
+            self.settings.theme.bg = bg.to_string();
+            changed = true;
+        }
+        let fg = self.edit_fg.text.trim();
+        if term::parse_hex_rgb(fg).is_some() && self.settings.theme.fg != fg {
+            self.settings.theme.fg = fg.to_string();
+            changed = true;
+        }
+        let font = self.edit_font_family.text.trim();
+        if !font.is_empty() && self.settings.theme.font_family != font {
+            self.settings.theme.font_family = font.to_string();
+            changed = true;
+        }
+        let fallback = self.edit_font_fallback.text.trim();
+        if self.settings.theme.font_fallback != fallback {
+            self.settings.theme.font_fallback = fallback.to_string();
+            changed = true;
+        }
+        if let Ok(size) = self.edit_font_size.text.trim().parse::<f32>() {
+            let size = size.clamp(8.0, 32.0);
+            if (self.settings.theme.font_size - size).abs() > f32::EPSILON {
+                self.settings.theme.font_size = size;
+                changed = true;
+            }
+        }
+        if changed {
+            self.hub
+                .set_theme_colors(crate::ui::grid::theme_colors(self));
+            self.persist_settings();
+        }
+        changed
     }
 
     pub fn new_tab(&mut self) {
@@ -694,6 +753,31 @@ impl State {
     }
 
     pub fn close_tab(&mut self, index: usize) {
+        if self.tabs.len() <= 1 {
+            return;
+        }
+        if index >= self.tabs.len() {
+            return;
+        }
+        if self.settings.tabs.confirm_close && self.pending_close_tab.is_none() {
+            self.pending_close_tab = Some(index);
+            return;
+        }
+        self.pending_close_tab = None;
+        self.force_close_tab(index);
+    }
+
+    pub fn cancel_close_tab(&mut self) {
+        self.pending_close_tab = None;
+    }
+
+    pub fn confirm_close_tab(&mut self) {
+        if let Some(index) = self.pending_close_tab.take() {
+            self.force_close_tab(index);
+        }
+    }
+
+    fn force_close_tab(&mut self, index: usize) {
         if self.tabs.len() <= 1 {
             return;
         }
@@ -862,6 +946,12 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         s.ensure_shells();
         changed = true;
     }
+    if s.settings_open {
+        if s.apply_theme_live() {
+            changed = true;
+        }
+        tx.wake_after(Duration::from_millis(50));
+    }
     if s.pane_focus_pending
         && !s.settings_open
         && !s.palette_open
@@ -1025,6 +1115,9 @@ mod tests {
         assert_eq!(rt.state.settings_section, SettingsSection::Terminal);
         assert!(rt.find("add-snippet").is_some());
         assert!(rt.find("snippet-list").is_some());
+        assert!(rt.find("copy-on-select").is_some());
+        assert!(rt.find("cursor-blink").is_some());
+        assert!(rt.find("confirm-close").is_some());
         assert!(
             crate::ui::palette::catalog(&rt.state)
                 .iter()

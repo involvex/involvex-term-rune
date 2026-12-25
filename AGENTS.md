@@ -23,7 +23,7 @@
 ## Conventions
 
 - Keep `rune`, `rune-kit`, `rune-theme-opencode`, and every remaining `[patch.crates-io]` entry on one URL + rev (`https://github.com/anomalyco/rune` @ `080b6271e3f0d3e15b2d7c0a718265217a6a8084`). Bump every `rev` together (`rune pins sync --rev <sha>`); see `docs/ROADMAP.md`. This pin vendors no crates-io patches.
-- Prefer `rune_theme_opencode::kit` semantic colors for chrome; terminal grid uses settings theme (`#1e1e1e` / `#cccccc`).
+- Prefer `rune_theme_opencode::kit` semantic colors for chrome; terminal grid default cells follow `settings.theme.fg` / `bg` (repo defaults `#1e1e1e` / `#cccccc`).
 - Pad with `Cx::safe_area()` and `Cx::keyboard_inset()`.
 - Never `pty.write` shell init into a live session — inject OSC hooks via spawn args.
 - Settings live at `~/.involvex-term/settings.json` (unknown keys preserved on write). `schemaVersion` / session `version` 1; missing versions migrate on load.
@@ -35,12 +35,13 @@
 - Prefer shared `CARGO_TARGET_DIR`; avoid `[build] target-dir` in `.cargo/config.toml`.
 - Pane budgets: 10 tabs / 20 panes / 6 per tab / hard cap 24 live PTYs.
 - Adding fields on `State` restarts under `rune dev`; keep grid data behind `Arc` handles.
-- Resting windows only poll when `Tx::wake_after` is armed. Cursor blink must schedule the next wake from `poll_state`, or the caret freezes until the next key/PTY/footer event.
+- Resting windows only poll when `Tx::wake_after` is armed. Cursor blink must schedule the next wake from `poll_state`, or the caret freezes until the next key/PTY/footer event. While Settings is open, poll also live-applies Appearance and arms a 50ms wake.
+- Clear buffer from the pane menu sends `ESC[2J ESC[3J ESC[H` into the VTE. Do not send Ctrl+L; that chord belongs to the shell.
 - The desktop binary is `target/debug/involvex-term` (`cargo run -p desktop`). On Linux the GUI needs `libxkbcommon-x11-0`.
 
 ## Current work
 
-- Phase 0 and Phase 1 code are on `main`; the 8-point feel-gate is still open (`docs/AUDIT-phase1.md`). Existing chrome: Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P); find (`⌘F` / Ctrl+Shift+F); snippet editor. Ctrl+L / Ctrl+G / Ctrl+P / Tab stay with the shell. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
+- Phase 0 and Phase 1 feel-gap code (theme cells, PSReadLine keys, clipboard, pane menu, Settings live-apply) are in the tree; the 8-point feel-gate is still open (`docs/AUDIT-phase1.md`) pending a Windows GUI retest. Existing chrome: Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P); find (`⌘F` / Ctrl+Shift+F); snippet editor. Ctrl+L / Ctrl+G / Ctrl+P / Tab stay with the shell. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
 
 ## Learned preferences
 

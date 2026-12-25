@@ -16,5 +16,8 @@ pub use profiles::{
     ProfileKind, ResolvedProfile, ShellProfile, builtin_profiles, default_profile_id, pick_profile,
     resolve_profile, resolve_spawn_cwd,
 };
-pub use rows::{ColorRun, Rgb8, TermGeom, ViewSelection, VisibleRow, VisibleSnapshot};
+pub use rows::{
+    ColorRun, DEFAULT_BG, DEFAULT_FG, Rgb8, TermGeom, ThemeColors, ViewSelection, VisibleRow,
+    VisibleSnapshot, extract_visible_with_theme, parse_hex_rgb,
+};
 pub use select::{CellPos, TermSelection, line_bounds, selected_text, word_at};

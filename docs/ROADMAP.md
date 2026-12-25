@@ -22,7 +22,7 @@ Akzeptanz: Clean Build auf frischer Maschine, kein Zombie-pwsh nach Schließen.
 
 ## Phase 1 — Feel & Rendering
 
-Audit nach den Feel-Merges: [AUDIT-phase1.md](AUDIT-phase1.md). Code für Wake, Scrollback, Selektion, Cursor, Schrift und Control-Bytes liegt auf `main`. Das 8-Punkte-Feel-Gate gegen Windows Terminal ist noch offen.
+Audit nach dem Feel-gap close-out: [AUDIT-phase1.md](AUDIT-phase1.md). Theme-Zellen, PSReadLine-Tasten, Clipboard, Pane-Menü und Settings-Live-Apply sind verdrahtet. Das 8-Punkte-Feel-Gate gegen Windows Terminal ist noch offen (GUI-Retest).
 
 - Eingabe-Latenz (Key → Glyph)
 - Rendering unter Heavy Output

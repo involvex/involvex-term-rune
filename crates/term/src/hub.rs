@@ -365,6 +365,7 @@ pub struct TermHub {
     panes: Mutex<HashMap<String, Arc<PaneHandle>>>,
     profiles: Mutex<Vec<ShellProfile>>,
     default_profile: Mutex<String>,
+    spawn_env: Mutex<Vec<(String, String)>>,
     pty_system: Box<dyn PtySystem + Send>,
     scrollback: Mutex<usize>,
     theme: Mutex<ThemeColors>,
@@ -385,6 +386,7 @@ impl TermHub {
             panes: Mutex::new(HashMap::new()),
             profiles: Mutex::new(profiles),
             default_profile: Mutex::new(default_profile),
+            spawn_env: Mutex::new(Vec::new()),
             pty_system: native_pty_system(),
             scrollback: Mutex::new(5_000),
             theme: Mutex::new(ThemeColors::default()),
@@ -433,6 +435,14 @@ impl TermHub {
         *self.default_profile.lock() = default_id;
     }
 
+    pub fn set_spawn_env(&self, env: Vec<(String, String)>) {
+        *self.spawn_env.lock() = env;
+    }
+
+    pub fn profiles(&self) -> Vec<ShellProfile> {
+        self.profiles.lock().clone()
+    }
+
     pub fn get(&self, id: &str) -> Option<Arc<PaneHandle>> {
         self.panes.lock().get(id).cloned()
     }
@@ -468,6 +478,7 @@ impl TermHub {
 
         let history = *self.scrollback.lock();
         let theme = *self.theme.lock();
+        let extra_env = self.spawn_env.lock().clone();
         let handle = spawn_pane(
             self.pty_system.as_ref(),
             PaneId::new(id.clone()),
@@ -479,6 +490,7 @@ impl TermHub {
                 history,
                 theme,
                 waker: self.waker.clone(),
+                extra_env,
             },
         )?;
         let arc = Arc::new(handle);
@@ -519,6 +531,7 @@ struct SpawnOpts {
     history: usize,
     theme: ThemeColors,
     waker: Arc<Mutex<Option<WakeFn>>>,
+    extra_env: Vec<(String, String)>,
 }
 
 fn spawn_pane(
@@ -534,6 +547,7 @@ fn spawn_pane(
         history,
         theme,
         waker,
+        extra_env,
     } = opts;
     let pair = pty_system
         .openpty(PtySize {
@@ -550,6 +564,9 @@ fn spawn_pane(
     }
     cmd.cwd(&cwd);
     for (k, v) in &resolved.env {
+        cmd.env(k, v);
+    }
+    for (k, v) in extra_env {
         cmd.env(k, v);
     }
 

@@ -1,103 +1,197 @@
 //! Settings dialog wired to `~/.involvex-term/settings.json`.
 
-use rune::{El, TextEdit, TextStyle, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Field, Kit, SegmentedControl, Switch, TextInput};
+use rune::{El, FileDialogOptions, ScrollSpec, TextEdit, TextStyle, Tx, col, row, text};
+use rune_kit::{
+    Button, ButtonVariant, ColorPicker, Dialog, Field, Hsv, Kit, NumberField, Select,
+    SelectAppearance, SelectOption, ShortcutRecorder, Slider, Switch, TextInput,
+};
 
-use crate::{SettingsSection, State};
+use crate::hotkeys::{HOTKEY_ACTIONS, shortcut_to_electron};
+use crate::{
+    ProfileEdit, QuickEdit, SettingsSection, State, list_plugin_candidates, theme_presets,
+};
 
 const FONT_SECTION: TextStyle = TextStyle::new(13.0, 600.0).lh(18.0);
 const FONT_HINT: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
+const FONT_NAV: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
+
+const PROFILE_KINDS: &[&str] = &["pwsh", "powershell", "cmd", "wsl", "custom"];
+const STARTUP_MODES: &[(&str, &str)] = &[
+    ("session", "Restore previous session"),
+    ("new", "New tab (profile + start dir)"),
+];
+const CURSOR_STYLES: &[(&str, &str)] = &[
+    ("block", "Block"),
+    ("underline", "Underline"),
+    ("bar", "Bar"),
+];
 
 pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let section = match s.settings_section {
-        SettingsSection::Appearance => appearance_body(s, k),
-        SettingsSection::Terminal => terminal_body(s, k),
+        SettingsSection::Appearance => appearance_body(s, k, layer),
+        SettingsSection::Terminal => terminal_body(s, k, layer),
+        SettingsSection::Hotkeys => hotkeys_body(s, k),
         SettingsSection::Status => status_body(s, k),
-        SettingsSection::Agent => agent_body(s, k),
+        SettingsSection::Window => window_body(s, k),
+        SettingsSection::Agent => agent_body(s, k, layer),
+        SettingsSection::Plugins => plugins_body(s, k),
+        SettingsSection::Sync => sync_body(s, k),
     };
 
-    let nav = SegmentedControl::new(
-        &["Appearance", "Terminal", "Status", "Agent"],
-        Some(s.settings_section as usize),
-    )
-    .on_pick(|st: &mut State, i, _: &mut Tx| {
-        st.settings_section = match i {
-            1 => SettingsSection::Terminal,
-            2 => SettingsSection::Status,
-            3 => SettingsSection::Agent,
-            _ => SettingsSection::Appearance,
-        };
-    })
-    .fit()
-    .build(k)
-    .key("settings-nav");
+    let mut nav = col().key("settings-nav").w(156.0).gap(4.0);
+    for section_id in SettingsSection::ALL {
+        let selected = s.settings_section == section_id;
+        nav = nav.child(
+            text(section_id.label())
+                .font(FONT_NAV)
+                .color(if selected {
+                    k.c.text_base
+                } else {
+                    k.c.text_muted
+                })
+                .key(format!(
+                    "settings-nav-{}",
+                    match section_id {
+                        SettingsSection::Appearance => "appearance",
+                        SettingsSection::Terminal => "terminal",
+                        SettingsSection::Hotkeys => "hotkeys",
+                        SettingsSection::Status => "status",
+                        SettingsSection::Window => "window",
+                        SettingsSection::Agent => "agent",
+                        SettingsSection::Plugins => "plugins",
+                        SettingsSection::Sync => "sync",
+                    }
+                ))
+                .w_full()
+                .px(8.0)
+                .py(6.0)
+                .radius(6.0)
+                .fill(if selected {
+                    k.c.layer_01
+                } else {
+                    k.c.bg_base.alpha(0.0)
+                })
+                .hit()
+                .on_press(move |st: &mut State| {
+                    st.settings_section = section_id;
+                }),
+        );
+    }
 
-    let body = col()
-        .key("settings-body")
+    let mut body = col().key("settings-body").w_full().gap(12.0);
+    if !s.settings_rejected.is_empty() {
+        body = body.child(
+            text(format!(
+                "Some settings.json values were reset: {}",
+                s.settings_rejected.join(", ")
+            ))
+            .font(FONT_HINT)
+            .color(k.c.text_muted)
+            .key("settings-rejected"),
+        );
+    }
+    if !s.settings_note.is_empty() {
+        body = body.child(
+            text(s.settings_note.clone())
+                .font(FONT_HINT)
+                .color(k.c.text_muted)
+                .key("settings-note"),
+        );
+    }
+    body = body.child(section);
+
+    let layout = row()
+        .key("settings-layout")
         .w_full()
+        .h_full()
+        .min_h(0.0)
         .gap(16.0)
         .child(nav)
-        .child(section);
-
-    let footer = row()
-        .w_full()
-        .gap(8.0)
-        .justify_end()
         .child(
-            Button::new("Close")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|st: &mut State| st.close_settings())
-                .build(k)
-                .key("settings-close"),
-        )
-        .child(
-            Button::new("Save")
-                .on_press(|st: &mut State| {
-                    st.apply_settings_edits();
-                    st.close_settings();
+            col()
+                .key("settings-scroll")
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
                 })
-                .build(k)
-                .key("settings-save"),
+                .child(body),
         );
+
+    let footer = row().w_full().gap(8.0).justify_end().child(
+        Button::new("Close")
+            .variant(ButtonVariant::Ghost)
+            .on_press(|st: &mut State| st.close_settings())
+            .build(k)
+            .key("settings-close"),
+    );
 
     Dialog::new("settings", "Settings")
         .description("Shared with the Electron app at ~/.involvex-term/settings.json")
         .open(s.settings_open)
-        .width(600.0)
-        .height(520.0)
+        .width(860.0)
+        .height(640.0)
         .body_padded(true)
-        .body_scrollable(true)
+        .body_scrollable(false)
         .on_close(|st: &mut State| st.close_settings())
-        .child(body)
+        .child(layout)
         .footer(footer)
         .build(k, layer);
 }
 
-fn appearance_body(s: &State, k: &Kit) -> El {
+fn appearance_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let preset = s.current_theme_preset();
+    let preset_opts: Vec<SelectOption> = std::iter::once(SelectOption::new("", "Custom"))
+        .chain(theme_presets().iter().map(|p| SelectOption::new(p.0, p.1)))
+        .collect();
+    let preset_state = select_of(s, "theme-preset");
     col()
         .key("settings-appearance")
         .w_full()
         .gap(12.0)
         .child(section_title(k, "Theme"))
-        .child(labeled_input(
+        .child(labeled_select(
             k,
-            "Background",
-            &s.edit_bg,
-            "Hex color, e.g. #1e1e1e",
-            |st| &mut st.edit_bg,
+            layer,
+            "Preset",
+            "theme-preset",
+            &preset_opts,
+            if preset.is_empty() {
+                Some("")
+            } else {
+                Some(preset.as_str())
+            },
+            &preset_state,
+            |st: &mut State, id, _| {
+                if !id.is_empty() {
+                    st.apply_theme_preset(id);
+                }
+            },
         ))
-        .child(labeled_input(
-            k,
-            "Foreground",
-            &s.edit_fg,
-            "Hex color, e.g. #07f217",
-            |st| &mut st.edit_fg,
-        ))
+        .child(
+            ColorPicker::new(s.bg_hsv)
+                .label("Background")
+                .size(280.0, 120.0)
+                .hex_field(&s.edit_bg, |st: &mut State| &mut st.edit_bg)
+                .on_change(|st: &mut State, hsv: Hsv, _| st.set_theme_bg(hsv.hex()))
+                .build(k)
+                .key("theme-bg-picker"),
+        )
+        .child(
+            ColorPicker::new(s.fg_hsv)
+                .label("Foreground")
+                .size(280.0, 120.0)
+                .hex_field(&s.edit_fg, |st: &mut State| &mut st.edit_fg)
+                .on_change(|st: &mut State, hsv: Hsv, _| st.set_theme_fg(hsv.hex()))
+                .build(k)
+                .key("theme-fg-picker"),
+        )
         .child(labeled_input(
             k,
             "Font family",
             &s.edit_font_family,
             "Primary monospace family",
+            "theme-font-family",
             |st| &mut st.edit_font_family,
         ))
         .child(labeled_input(
@@ -105,135 +199,335 @@ fn appearance_body(s: &State, k: &Kit) -> El {
             "Font fallback",
             &s.edit_font_fallback,
             "Nerd Font and emoji fallbacks",
+            "theme-font-fallback",
             |st| &mut st.edit_font_fallback,
         ))
-        .child(labeled_input(
+        .child(
+            Field::new()
+                .label("Font size")
+                .control(
+                    NumberField::new(&s.font_size_field)
+                        .label("Font size")
+                        .range(8.0..=32.0)
+                        .integer()
+                        .stepper(true)
+                        .width(None)
+                        .on_edit(|st: &mut State| &mut st.font_size_field)
+                        .on_change(|st: &mut State, value| {
+                            if let Some(v) = value {
+                                st.settings.theme.font_size = (v as f32).clamp(8.0, 32.0);
+                                st.edit_font_size = TextEdit::new(format!(
+                                    "{}",
+                                    st.settings.theme.font_size as i32
+                                ));
+                                st.persist_settings();
+                            }
+                        })
+                        .build(k)
+                        .key("theme-font-size"),
+                )
+                .build(k),
+        )
+        .child(
+            Slider::new("theme-font-slider", s.settings.theme.font_size)
+                .range(8.0..=32.0)
+                .step(1.0)
+                .label("Font size")
+                .fill()
+                .on_change(|st: &mut State, value, _| {
+                    st.settings.theme.font_size = value.clamp(8.0, 32.0);
+                    st.edit_font_size =
+                        TextEdit::new(format!("{}", st.settings.theme.font_size as i32));
+                    st.font_size_field = rune_kit::NumberFieldState::new(Some(f64::from(
+                        st.settings.theme.font_size,
+                    )));
+                    st.persist_settings();
+                })
+                .build(k)
+                .key("theme-font-slider"),
+        )
+        .child(toggle(
             k,
-            "Font size",
-            &s.edit_font_size,
-            "Points (8–32)",
-            |st| &mut st.edit_font_size,
+            "Ligatures",
+            s.settings.theme.ligatures,
+            |st| {
+                st.settings.theme.ligatures = !st.settings.theme.ligatures;
+            },
+            "theme-ligatures",
         ))
+        .child(
+            ColorPicker::new(s.cursor_hsv)
+                .label("Cursor color")
+                .size(280.0, 120.0)
+                .hex_field(&s.edit_cursor_color, |st: &mut State| {
+                    &mut st.edit_cursor_color
+                })
+                .on_change(|st: &mut State, hsv: Hsv, _| st.set_cursor_color(hsv.hex()))
+                .build(k)
+                .key("cursor-color-picker"),
+        )
 }
 
-fn terminal_body(s: &State, k: &Kit) -> El {
-    col()
+fn terminal_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let startup_opts: Vec<SelectOption> = STARTUP_MODES
+        .iter()
+        .map(|(id, label)| SelectOption::new(*id, *label))
+        .collect();
+    let mut profile_opts = vec![SelectOption::new("", "Default profile")];
+    profile_opts.extend(
+        s.settings
+            .terminal
+            .profiles
+            .iter()
+            .map(|p| SelectOption::new(p.id.clone(), p.name.clone())),
+    );
+    let default_opts: Vec<SelectOption> = s
+        .settings
+        .terminal
+        .profiles
+        .iter()
+        .map(|p| SelectOption::new(p.id.clone(), p.name.clone()))
+        .collect();
+    let cursor_opts: Vec<SelectOption> = CURSOR_STYLES
+        .iter()
+        .map(|(id, label)| SelectOption::new(*id, *label))
+        .collect();
+
+    let mut body = col()
         .key("settings-terminal")
         .w_full()
         .gap(12.0)
-        .child(section_title(k, "Startup & tabs"))
+        .child(section_title(k, "Startup"))
+        .child(labeled_select(
+            k,
+            layer,
+            "On launch",
+            "startup-mode",
+            &startup_opts,
+            Some(s.settings.startup.mode.as_str()),
+            &select_of(s, "startup-mode"),
+            |st, id, _| {
+                st.settings.startup.mode = id.to_string();
+                st.persist_settings();
+            },
+        ))
+        .child(labeled_select(
+            k,
+            layer,
+            "Startup profile",
+            "startup-profile",
+            &profile_opts,
+            Some(s.settings.startup.profile_id.as_str()),
+            &select_of(s, "startup-profile"),
+            |st, id, _| {
+                st.settings.startup.profile_id = id.to_string();
+                st.persist_settings();
+            },
+        ))
         .child(
-            Switch::new(s.settings.tabs.restore_session)
-                .label("Restore tabs and splits on launch")
-                .on_toggle(|st: &mut State| {
-                    st.settings.tabs.restore_session = !st.settings.tabs.restore_session;
-                    st.persist_settings();
-                })
-                .build(k)
-                .key("restore-session"),
+            text("Restore previous session still needs Tabs → Restore enabled.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
         )
-        .child(
-            Switch::new(s.settings.tabs.confirm_close)
-                .label("Confirm before closing a tab")
-                .on_toggle(|st: &mut State| {
-                    st.settings.tabs.confirm_close = !st.settings.tabs.confirm_close;
-                    st.persist_settings();
-                })
-                .build(k)
-                .key("confirm-close"),
-        )
+        .child(section_title(k, "Tabs"))
+        .child(toggle(
+            k,
+            "Confirm before closing a tab",
+            s.settings.tabs.confirm_close,
+            |st| {
+                st.settings.tabs.confirm_close = !st.settings.tabs.confirm_close;
+            },
+            "confirm-close",
+        ))
+        .child(toggle(
+            k,
+            "Restore tabs and splits on launch",
+            s.settings.tabs.restore_session,
+            |st| {
+                st.settings.tabs.restore_session = !st.settings.tabs.restore_session;
+            },
+            "restore-session",
+        ))
+        .child(section_title(k, "Terminal"))
+        .child(labeled_select(
+            k,
+            layer,
+            "Default profile",
+            "default-profile",
+            &default_opts,
+            Some(s.settings.terminal.default_profile_id.as_str()),
+            &select_of(s, "default-profile"),
+            |st, id, _| {
+                st.settings.terminal.default_profile_id = id.to_string();
+                st.apply_hub_profiles();
+                st.persist_settings();
+            },
+        ))
         .child(labeled_input(
             k,
             "Start directory",
             &s.edit_start_dir,
-            "Blank = home / previous cwd",
+            "e.g. D:/repos (empty = home folder)",
+            "start-dir",
             |st| &mut st.edit_start_dir,
         ))
-        .child(
-            text("Used for new tabs when no session cwd is restored.")
-                .font(FONT_HINT)
-                .color(k.c.text_muted),
-        )
-        .child(section_title(k, "Terminal"))
-        .child(
-            Switch::new(s.settings.terminal.copy_on_select)
-                .label("Copy on select")
-                .on_toggle(|st: &mut State| {
-                    st.settings.terminal.copy_on_select = !st.settings.terminal.copy_on_select;
-                    st.persist_settings();
-                })
-                .build(k)
-                .key("copy-on-select"),
-        )
-        .child(
-            Switch::new(s.settings.terminal.cursor_blink)
-                .label("Cursor blink")
-                .on_toggle(|st: &mut State| {
-                    st.settings.terminal.cursor_blink = !st.settings.terminal.cursor_blink;
-                    st.persist_settings();
-                })
-                .build(k)
-                .key("cursor-blink"),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(
-                    Button::new("Block cursor")
-                        .variant(
-                            if s.settings
-                                .terminal
-                                .cursor_style
-                                .eq_ignore_ascii_case("bar")
-                            {
-                                ButtonVariant::Ghost
-                            } else {
-                                ButtonVariant::Contrast
-                            },
-                        )
-                        .on_press(|st: &mut State| {
-                            st.settings.terminal.cursor_style = "block".into();
-                            st.persist_settings();
-                        })
-                        .build(k)
-                        .key("cursor-block"),
-                )
-                .child(
-                    Button::new("Bar cursor")
-                        .variant(
-                            if s.settings
-                                .terminal
-                                .cursor_style
-                                .eq_ignore_ascii_case("bar")
-                            {
-                                ButtonVariant::Contrast
-                            } else {
-                                ButtonVariant::Ghost
-                            },
-                        )
-                        .on_press(|st: &mut State| {
-                            st.settings.terminal.cursor_style = "bar".into();
-                            st.persist_settings();
-                        })
-                        .build(k)
-                        .key("cursor-bar"),
-                ),
-        )
+        .child(toggle(
+            k,
+            "Background pane completion toast",
+            s.settings.terminal.completion_bell,
+            |st| {
+                st.settings.terminal.completion_bell = !st.settings.terminal.completion_bell;
+            },
+            "completion-bell",
+        ))
+        .child(toggle(
+            k,
+            "Speak when a background pane finishes",
+            s.settings.terminal.completion_speech,
+            |st| {
+                st.settings.terminal.completion_speech = !st.settings.terminal.completion_speech;
+            },
+            "completion-speech",
+        ))
         .child(labeled_input(
             k,
-            "Scrollback",
-            &s.edit_scrollback,
-            "Lines (100–100000)",
-            |st| &mut st.edit_scrollback,
+            "Custom completion sound",
+            &s.edit_completion_sound,
+            "Optional path to .wav / .mp3",
+            "completion-sound",
+            |st| &mut st.edit_completion_sound,
         ))
+        .child(toggle(
+            k,
+            "Remember clipboard history across restarts",
+            s.settings.terminal.clipboard_persist,
+            |st| {
+                st.settings.terminal.clipboard_persist = !st.settings.terminal.clipboard_persist;
+            },
+            "clipboard-persist",
+        ))
+        .child(
+            Field::new()
+                .label("Scrollback lines")
+                .control(
+                    NumberField::new(&s.scrollback_field)
+                        .label("Scrollback")
+                        .range(100.0..=100_000.0)
+                        .integer()
+                        .step(100.0)
+                        .stepper(true)
+                        .width(None)
+                        .on_edit(|st: &mut State| &mut st.scrollback_field)
+                        .on_change(|st: &mut State, value| {
+                            if let Some(v) = value {
+                                let lines = (v as u32).clamp(100, 100_000);
+                                st.settings.terminal.scrollback = lines;
+                                st.hub.set_scrollback(lines);
+                                st.edit_scrollback = TextEdit::new(format!("{lines}"));
+                                st.persist_settings();
+                            }
+                        })
+                        .build(k)
+                        .key("scrollback-field"),
+                )
+                .build(k),
+        )
+        .child(toggle(
+            k,
+            "Show scrollbar",
+            s.settings.terminal.scrollbar,
+            |st| {
+                st.settings.terminal.scrollbar = !st.settings.terminal.scrollbar;
+            },
+            "show-scrollbar",
+        ))
+        .child(toggle(
+            k,
+            "WebGL terminal renderer",
+            s.settings.terminal.webgl,
+            |st| {
+                st.settings.terminal.webgl = !st.settings.terminal.webgl;
+            },
+            "webgl",
+        ))
+        .child(labeled_select(
+            k,
+            layer,
+            "Cursor style",
+            "cursor-style",
+            &cursor_opts,
+            Some(s.settings.terminal.cursor_style.as_str()),
+            &select_of(s, "cursor-style"),
+            |st, id, _| {
+                st.settings.terminal.cursor_style = id.to_string();
+                st.persist_settings();
+            },
+        ))
+        .child(toggle(
+            k,
+            "Copy on select",
+            s.settings.terminal.copy_on_select,
+            |st| {
+                st.settings.terminal.copy_on_select = !st.settings.terminal.copy_on_select;
+            },
+            "copy-on-select",
+        ))
+        .child(toggle(
+            k,
+            "Cursor blink",
+            s.settings.terminal.cursor_blink,
+            |st| {
+                st.settings.terminal.cursor_blink = !st.settings.terminal.cursor_blink;
+            },
+            "cursor-blink",
+        ))
+        .child(section_title(k, "Shell profiles"))
+        .child(
+            text("Add custom shells or override built-in paths. Env lines are KEY=value.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        );
+
+    for i in 0..s.profile_edits.len() {
+        body = body.child(profile_row(s, k, layer, i));
+    }
+    body = body
+        .child(
+            Button::new("Add profile")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| {
+                    st.profile_edits.push(ProfileEdit::blank());
+                    st.apply_settings_live();
+                })
+                .build(k)
+                .key("add-profile"),
+        )
+        .child(section_title(k, "Per-project profiles"))
+        .child(
+            text("Longest matching path picks the profile for a new tab.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        );
+    for i in 0..s.project_edits.len() {
+        body = body.child(project_row(s, k, layer, i));
+    }
+    body = body
+        .child(
+            Button::new("Add project rule")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| {
+                    let def = st.settings.terminal.default_profile_id.clone();
+                    st.project_edits.push(crate::ProjectEdit::blank(def));
+                    st.apply_settings_live();
+                })
+                .build(k)
+                .key("add-project-rule"),
+        )
         .child(section_title(k, "Command snippets"))
         .child(
-            text(
-                "Appear in the command palette as “Run: …”. Written into the focused pane. Use palette “Add snippet: …” for built-in templates (Git, Bun, OpenCode, Docker).",
-            )
-            .font(FONT_HINT)
-            .color(k.c.text_muted),
+            text("Appear in the command palette as “Run: …”.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
         )
         .child(snippet_list(s, k))
         .child(
@@ -242,6 +536,220 @@ fn terminal_body(s: &State, k: &Kit) -> El {
                 .on_press(|st: &mut State| st.add_snippet())
                 .build(k)
                 .key("add-snippet"),
+        )
+        .child(section_title(k, "Quick command buttons"))
+        .child(
+            text("Compact buttons on the tab bar. Click writes the command into the focused pane.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        );
+    for i in 0..s.quick_edits.len() {
+        body = body.child(quick_row(s, k, i));
+    }
+    body.child(
+        Button::new("Add button")
+            .variant(ButtonVariant::Ghost)
+            .on_press(|st: &mut State| {
+                st.quick_edits.push(QuickEdit::blank());
+                st.apply_settings_live();
+            })
+            .build(k)
+            .key("add-quick-command"),
+    )
+}
+
+fn profile_row(s: &State, k: &Kit, layer: &mut Vec<El>, i: usize) -> El {
+    let edit = &s.profile_edits[i];
+    let id = edit.id.clone();
+    let kind_opts: Vec<SelectOption> = PROFILE_KINDS
+        .iter()
+        .map(|knd| SelectOption::new(*knd, *knd))
+        .collect();
+    let select_key = format!("profile-kind-{id}");
+    col()
+        .key(format!("profile-row-{id}"))
+        .w_full()
+        .gap(8.0)
+        .child(labeled_input_owned(
+            k,
+            "Name",
+            &edit.name,
+            "Shown in menus",
+            format!("profile-name-{id}"),
+            move |st| profile_name_mut(st, i),
+        ))
+        .child(labeled_select(
+            k,
+            layer,
+            "Kind",
+            &select_key,
+            &kind_opts,
+            Some(edit.kind.as_str()),
+            &select_of(s, &select_key),
+            move |st, kind, _| {
+                if let Some(p) = st.profile_edits.get_mut(i) {
+                    p.kind = kind.to_string();
+                }
+                st.apply_settings_live();
+            },
+        ))
+        .child(labeled_input_owned(
+            k,
+            "Command",
+            &edit.command,
+            "Optional path override",
+            format!("profile-command-{id}"),
+            move |st| profile_command_mut(st, i),
+        ))
+        .child(labeled_input_owned(
+            k,
+            "Args",
+            &edit.args,
+            "space-separated",
+            format!("profile-args-{id}"),
+            move |st| profile_args_mut(st, i),
+        ))
+        .child(labeled_input_owned(
+            k,
+            "Env",
+            &edit.env,
+            "KEY=value per line",
+            format!("profile-env-{id}"),
+            move |st| profile_env_mut(st, i),
+        ))
+        .child(
+            row()
+                .gap(8.0)
+                .child(
+                    Button::new("Remove")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |st: &mut State| {
+                            if st.profile_edits.len() > 1 && i < st.profile_edits.len() {
+                                st.profile_edits.remove(i);
+                                st.apply_settings_live();
+                            }
+                        })
+                        .build(k)
+                        .key(format!("profile-remove-{id}")),
+                )
+                .child(
+                    Button::new("Up")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |st: &mut State| move_profile(st, i, -1))
+                        .build(k)
+                        .key(format!("profile-up-{id}")),
+                )
+                .child(
+                    Button::new("Down")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |st: &mut State| move_profile(st, i, 1))
+                        .build(k)
+                        .key(format!("profile-down-{id}")),
+                ),
+        )
+}
+
+fn project_row(s: &State, k: &Kit, layer: &mut Vec<El>, i: usize) -> El {
+    let edit = &s.project_edits[i];
+    let opts: Vec<SelectOption> = s
+        .settings
+        .terminal
+        .profiles
+        .iter()
+        .map(|p| SelectOption::new(p.id.clone(), p.name.clone()))
+        .collect();
+    let select_key = format!("project-profile-{i}");
+    col()
+        .key(format!("project-row-{i}"))
+        .w_full()
+        .gap(8.0)
+        .child(labeled_input_owned(
+            k,
+            "Path",
+            &edit.path,
+            "Repo root or folder",
+            format!("project-path-{i}"),
+            move |st| project_path_mut(st, i),
+        ))
+        .child(labeled_select(
+            k,
+            layer,
+            "Profile",
+            &select_key,
+            &opts,
+            Some(edit.profile_id.as_str()),
+            &select_of(s, &select_key),
+            move |st, id, _| {
+                if let Some(rule) = st.project_edits.get_mut(i) {
+                    rule.profile_id = id.to_string();
+                }
+                st.apply_settings_live();
+            },
+        ))
+        .child(
+            Button::new("Remove")
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |st: &mut State| {
+                    if i < st.project_edits.len() {
+                        st.project_edits.remove(i);
+                        st.apply_settings_live();
+                    }
+                })
+                .build(k)
+                .key(format!("project-remove-{i}")),
+        )
+}
+
+fn quick_row(s: &State, k: &Kit, i: usize) -> El {
+    let edit = &s.quick_edits[i];
+    let id = edit.id.clone();
+    col()
+        .key(format!("quick-row-{id}"))
+        .w_full()
+        .gap(8.0)
+        .child(labeled_input_owned(
+            k,
+            "Label",
+            &edit.label,
+            "Tab bar button",
+            format!("quick-label-{id}"),
+            move |st| quick_label_mut(st, i),
+        ))
+        .child(labeled_input_owned(
+            k,
+            "Command",
+            &edit.command,
+            "Written into the focused pane",
+            format!("quick-command-{id}"),
+            move |st| quick_command_mut(st, i),
+        ))
+        .child(
+            row()
+                .gap(8.0)
+                .child(
+                    Switch::new(edit.send_enter)
+                        .label("Enter")
+                        .on_toggle(move |st: &mut State| {
+                            if let Some(e) = st.quick_edits.get_mut(i) {
+                                e.send_enter = !e.send_enter;
+                            }
+                            st.apply_settings_live();
+                        })
+                        .build(k)
+                        .key(format!("quick-enter-{id}")),
+                )
+                .child(
+                    Button::new("Remove")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |st: &mut State| {
+                            if i < st.quick_edits.len() {
+                                st.quick_edits.remove(i);
+                                st.apply_settings_live();
+                            }
+                        })
+                        .build(k)
+                        .key(format!("quick-remove-{id}")),
+                ),
         )
 }
 
@@ -307,6 +815,7 @@ fn snippet_row(s: &State, k: &Kit, i: usize) -> El {
                             if let Some(e) = st.snippet_edits.get_mut(i) {
                                 e.send_enter = !e.send_enter;
                             }
+                            st.apply_settings_live();
                         })
                         .build(k)
                         .key(format!("snippet-enter-{id}")),
@@ -314,11 +823,690 @@ fn snippet_row(s: &State, k: &Kit, i: usize) -> El {
                 .child(
                     Button::new("Remove")
                         .variant(ButtonVariant::Ghost)
-                        .on_press(move |st: &mut State| st.remove_snippet(i))
+                        .on_press(move |st: &mut State| {
+                            st.remove_snippet(i);
+                            st.apply_settings_live();
+                        })
                         .build(k)
                         .key(format!("snippet-remove-{id}")),
                 ),
         )
+}
+
+fn hotkeys_body(s: &State, k: &Kit) -> El {
+    let mut body = col()
+        .key("settings-hotkeys")
+        .w_full()
+        .gap(10.0)
+        .child(section_title(k, "Hotkeys"))
+        .child(
+            text("Ctrl+L, Ctrl+G, Ctrl+P, and Tab stay with the shell. Palette remains Ctrl+Shift+P unless you remap it.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        );
+    for (id, label) in HOTKEY_ACTIONS {
+        let recorder = s
+            .hotkey_recorders
+            .get(*id)
+            .cloned()
+            .unwrap_or_else(|| rune_kit::ShortcutRecorderState::new(None));
+        let action = (*id).to_string();
+        body = body.child(
+            Field::new()
+                .label(*label)
+                .control(
+                    ShortcutRecorder::new(
+                        format!("hotkey-{id}"),
+                        &recorder,
+                        move |st: &mut State| {
+                            st.hotkey_recorders
+                                .entry(action.clone())
+                                .or_insert_with(|| rune_kit::ShortcutRecorderState::new(None))
+                        },
+                    )
+                    .label(*label)
+                    .allow_unmodified()
+                    .on_change({
+                        let action = (*id).to_string();
+                        move |st: &mut State, shortcut, _| {
+                            if let Some(sc) = shortcut {
+                                let electron = shortcut_to_electron(sc);
+                                if reserved_hotkey(&electron) {
+                                    return Err(rune::ShortcutError::InvalidAccelerator(
+                                        "Ctrl+L, Ctrl+G, Ctrl+P, and Tab stay with the shell"
+                                            .into(),
+                                    ));
+                                }
+                                st.settings.hotkeys.insert(action.clone(), electron);
+                            } else {
+                                st.settings.hotkeys.remove(&action);
+                            }
+                            st.persist_settings();
+                            Ok(())
+                        }
+                    })
+                    .build(k)
+                    .key(format!("hotkey-{id}")),
+                )
+                .build(k),
+        );
+    }
+    body
+}
+
+fn status_body(s: &State, k: &Kit) -> El {
+    let order = if s.settings.footer.modules_order.is_empty() {
+        vec!["git".into(), "opencode".into(), "sys".into(), "cwd".into()]
+    } else {
+        s.settings.footer.modules_order.clone()
+    };
+    let mut body = col()
+        .key("settings-status")
+        .w_full()
+        .gap(10.0)
+        .child(section_title(k, "Footer status bar"))
+        .child(toggle(
+            k,
+            "Show Git",
+            s.settings.footer.show_git,
+            |st| st.settings.footer.show_git = !st.settings.footer.show_git,
+            "show-git",
+        ))
+        .child(toggle(
+            k,
+            "Show PC stats",
+            s.settings.footer.show_sys,
+            |st| st.settings.footer.show_sys = !st.settings.footer.show_sys,
+            "show-sys",
+        ))
+        .child(toggle(
+            k,
+            "CPU",
+            s.settings.footer.show_cpu,
+            |st| st.settings.footer.show_cpu = !st.settings.footer.show_cpu,
+            "show-cpu",
+        ))
+        .child(toggle(
+            k,
+            "Memory",
+            s.settings.footer.show_mem,
+            |st| st.settings.footer.show_mem = !st.settings.footer.show_mem,
+            "show-mem",
+        ))
+        .child(toggle(
+            k,
+            "Show agent status (footer)",
+            s.settings.footer.show_opencode,
+            |st| st.settings.footer.show_opencode = !st.settings.footer.show_opencode,
+            "show-opencode",
+        ))
+        .child(toggle(
+            k,
+            "Show path (CWD)",
+            s.settings.footer.show_cwd,
+            |st| st.settings.footer.show_cwd = !st.settings.footer.show_cwd,
+            "show-cwd",
+        ))
+        .child(
+            Field::new()
+                .label("Refresh (ms)")
+                .control(
+                    NumberField::new(&s.refresh_field)
+                        .label("Refresh")
+                        .range(500.0..=10_000.0)
+                        .integer()
+                        .step(250.0)
+                        .stepper(true)
+                        .width(None)
+                        .on_edit(|st: &mut State| &mut st.refresh_field)
+                        .on_change(|st: &mut State, value| {
+                            if let Some(v) = value {
+                                st.settings.footer.refresh_ms = (v as u64).clamp(500, 10_000);
+                                st.persist_settings();
+                            }
+                        })
+                        .build(k)
+                        .key("footer-refresh"),
+                )
+                .build(k),
+        )
+        .child(section_title(k, "Module order"));
+    for (idx, id) in order.iter().enumerate() {
+        let label = match id.as_str() {
+            "git" => "Git",
+            "opencode" => "Agent",
+            "sys" => "PC stats",
+            "cwd" => "Path (CWD)",
+            other => other,
+        };
+        let last = order.len().saturating_sub(1);
+        body = body.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(text(label).font(FONT_HINT).color(k.c.text_muted).grow(1.0))
+                .child(
+                    Button::new("Up")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |st: &mut State| move_module(st, idx, -1))
+                        .build(k)
+                        .key(format!("module-up-{id}")),
+                )
+                .child(
+                    Button::new("Down")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |st: &mut State| move_module(st, idx, 1))
+                        .build(k)
+                        .key(format!("module-down-{id}")),
+                ),
+        );
+        let _ = last;
+    }
+    body
+}
+
+fn window_body(s: &State, k: &Kit) -> El {
+    let quake = s.quake_recorder.clone();
+    col()
+        .key("settings-window")
+        .w_full()
+        .gap(10.0)
+        .child(section_title(k, "Window & Tray"))
+        .child(toggle(
+            k,
+            "Windows 11 mica backdrop (title bar)",
+            s.settings.window.acrylic,
+            |st| st.settings.window.acrylic = !st.settings.window.acrylic,
+            "window-acrylic",
+        ))
+        .child(toggle(
+            k,
+            "Check for updates on startup (packaged installs)",
+            s.settings.window.check_updates_on_startup,
+            |st| {
+                st.settings.window.check_updates_on_startup =
+                    !st.settings.window.check_updates_on_startup;
+            },
+            "check-updates",
+        ))
+        .child(
+            Field::new()
+                .label("Width")
+                .control(
+                    NumberField::new(&s.window_w_field)
+                        .label("Width")
+                        .range(640.0..=4000.0)
+                        .integer()
+                        .width(None)
+                        .on_edit(|st: &mut State| &mut st.window_w_field)
+                        .on_change(|st: &mut State, value| {
+                            if let Some(v) = value {
+                                st.settings.window.width = (v as f32).clamp(640.0, 4000.0);
+                                st.persist_settings();
+                            }
+                        })
+                        .build(k)
+                        .key("window-width"),
+                )
+                .build(k),
+        )
+        .child(
+            Field::new()
+                .label("Height")
+                .control(
+                    NumberField::new(&s.window_h_field)
+                        .label("Height")
+                        .range(400.0..=3000.0)
+                        .integer()
+                        .width(None)
+                        .on_edit(|st: &mut State| &mut st.window_h_field)
+                        .on_change(|st: &mut State, value| {
+                            if let Some(v) = value {
+                                st.settings.window.height = (v as f32).clamp(400.0, 3000.0);
+                                st.persist_settings();
+                            }
+                        })
+                        .build(k)
+                        .key("window-height"),
+                )
+                .build(k),
+        )
+        .child(toggle(
+            k,
+            "Enable system tray icon",
+            s.settings.tray.enabled,
+            |st| st.settings.tray.enabled = !st.settings.tray.enabled,
+            "tray-enabled",
+        ))
+        .child(toggle(
+            k,
+            "Minimize to tray",
+            s.settings.tray.minimize_to_tray,
+            |st| st.settings.tray.minimize_to_tray = !st.settings.tray.minimize_to_tray,
+            "tray-minimize",
+        ))
+        .child(toggle(
+            k,
+            "Close button hides to tray (quit via tray menu)",
+            s.settings.tray.close_to_tray,
+            |st| st.settings.tray.close_to_tray = !st.settings.tray.close_to_tray,
+            "tray-close",
+        ))
+        .child(
+            text("Tray, quake, acrylic, Explorer, and updater runtime stay Later; values persist.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        )
+        .child(section_title(k, "Quake dropdown (global hotkey)"))
+        .child(toggle(
+            k,
+            "Enable (summons the terminal from any app)",
+            s.settings.quake.enabled,
+            |st| st.settings.quake.enabled = !st.settings.quake.enabled,
+            "quake-enabled",
+        ))
+        .child(
+            Field::new()
+                .label("Hotkey")
+                .control(
+                    ShortcutRecorder::new("quake-hotkey", &quake, |st: &mut State| {
+                        &mut st.quake_recorder
+                    })
+                    .label("Quake hotkey")
+                    .on_change(|st: &mut State, shortcut, _| {
+                        if let Some(sc) = shortcut {
+                            st.settings.quake.hotkey = shortcut_to_electron(sc);
+                        }
+                        st.persist_settings();
+                        Ok(())
+                    })
+                    .build(k)
+                    .key("quake-hotkey"),
+                )
+                .build(k),
+        )
+        .child(
+            Field::new()
+                .label("Height (%)")
+                .control(
+                    NumberField::new(&s.quake_h_field)
+                        .label("Height")
+                        .range(20.0..=90.0)
+                        .integer()
+                        .width(None)
+                        .on_edit(|st: &mut State| &mut st.quake_h_field)
+                        .on_change(|st: &mut State, value| {
+                            if let Some(v) = value {
+                                st.settings.quake.height_percent = (v as f32).clamp(20.0, 90.0);
+                                st.persist_settings();
+                            }
+                        })
+                        .build(k)
+                        .key("quake-height"),
+                )
+                .build(k),
+        )
+        .child(toggle(
+            k,
+            "Hide when focus is lost",
+            s.settings.quake.hide_on_focus_loss,
+            |st| st.settings.quake.hide_on_focus_loss = !st.settings.quake.hide_on_focus_loss,
+            "quake-hide",
+        ))
+        .child(section_title(k, "Explorer"))
+        .child(
+            text("Explorer context menu install stays Later.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        )
+}
+
+fn agent_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let opts: Vec<SelectOption> = s
+        .settings
+        .agent
+        .tools
+        .iter()
+        .map(|t| SelectOption::new(t.id.clone(), format!("{} ({})", t.name, t.label)))
+        .collect();
+    let mut body = col()
+        .key("settings-agent")
+        .w_full()
+        .gap(12.0)
+        .child(section_title(k, "Coding agent"))
+        .child(
+            text("The tab-bar button and the agent hotkey launch the active tool.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        )
+        .child(labeled_select(
+            k,
+            layer,
+            "Active agent",
+            "agent-active",
+            &opts,
+            Some(s.settings.agent.active_id.as_str()),
+            &select_of(s, "agent-active"),
+            |st, id, _| {
+                st.settings.agent.active_id = id.to_string();
+                st.persist_settings();
+            },
+        ));
+    for (i, edit) in s.agent_edits.iter().enumerate() {
+        let id = edit.id.clone();
+        body = body.child(
+            col()
+                .key(format!("agent-tool-{id}"))
+                .w_full()
+                .gap(8.0)
+                .child(section_title(k, &edit.name))
+                .child(labeled_input_owned(
+                    k,
+                    "Label",
+                    &edit.label,
+                    "Tab bar (max 4)",
+                    format!("agent-label-{id}"),
+                    move |st| agent_label_mut(st, i),
+                ))
+                .child(labeled_input_owned(
+                    k,
+                    "Command",
+                    &edit.command,
+                    "Launch command",
+                    format!("agent-command-{id}"),
+                    move |st| agent_command_mut(st, i),
+                ))
+                .child(labeled_input_owned(
+                    k,
+                    "Continue",
+                    &edit.continue_command,
+                    "optional",
+                    format!("agent-continue-{id}"),
+                    move |st| agent_continue_mut(st, i),
+                )),
+        );
+    }
+    body.child(
+        Button::new("Reset agents to defaults")
+            .variant(ButtonVariant::Ghost)
+            .on_press(|st: &mut State| {
+                st.settings.agent.tools = session::default_agent_tools();
+                st.settings.agent.active_id = "opencode".into();
+                st.sync_settings_edits();
+                st.persist_settings();
+            })
+            .build(k)
+            .key("reset-agents"),
+    )
+    .child(section_title(k, "Pane labels"))
+    .child(toggle(
+        k,
+        "Show agent session titles on tabs and panes",
+        s.settings.agent.show_pane_labels,
+        |st| st.settings.agent.show_pane_labels = !st.settings.agent.show_pane_labels,
+        "show-pane-labels",
+    ))
+    .child(section_title(k, "Agent env hooks"))
+    .child(toggle(
+        k,
+        "Inject session env on PTY spawn",
+        s.settings.agent.env_hooks.enabled,
+        |st| {
+            st.settings.agent.env_hooks.enabled = !st.settings.agent.env_hooks.enabled;
+        },
+        "env-hooks",
+    ))
+    .child(toggle(
+        k,
+        "Include git context (branch, dirty, ahead/behind, remote)",
+        s.settings.agent.env_hooks.include_git,
+        |st| {
+            st.settings.agent.env_hooks.include_git = !st.settings.agent.env_hooks.include_git;
+        },
+        "env-hooks-git",
+    ))
+}
+
+fn plugins_body(s: &State, k: &Kit) -> El {
+    let mut body = col()
+        .key("settings-plugins")
+        .w_full()
+        .gap(10.0)
+        .child(section_title(k, "Local plugins"))
+        .child(
+            text("Plugin loader stays Later. Enable and trusted names persist in settings.json.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        )
+        .child(toggle(
+            k,
+            "Enable plugins",
+            s.settings.plugins.enabled,
+            |st| {
+                st.settings.plugins.enabled = !st.settings.plugins.enabled;
+                if st.settings.plugins.enabled {
+                    for name in list_plugin_candidates() {
+                        if !st.settings.plugins.trusted.contains(&name) {
+                            st.settings.plugins.trusted.push(name);
+                        }
+                    }
+                }
+            },
+            "plugins-enabled",
+        ));
+    let found = list_plugin_candidates();
+    if found.is_empty() {
+        body = body.child(
+            text("No plugin folders with index.mjs under ~/.involvex-term/plugins.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        );
+    } else {
+        for name in found {
+            body = body.child(
+                text(format!("Found: {name}"))
+                    .font(FONT_HINT)
+                    .color(k.c.text_base),
+            );
+        }
+    }
+    body
+}
+
+fn sync_body(s: &State, k: &Kit) -> El {
+    col()
+        .key("settings-sync")
+        .w_full()
+        .gap(10.0)
+        .child(section_title(k, "Gist sync"))
+        .child(
+            text("Gist login and push/pull stay Later. The shell-memory preference persists.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        )
+        .child(toggle(
+            k,
+            "Include recent directories and commands in gist sync",
+            s.settings.sync.include_shell_memory,
+            |st| {
+                st.settings.sync.include_shell_memory = !st.settings.sync.include_shell_memory;
+            },
+            "sync-shell-memory",
+        ))
+        .child(section_title(k, "Backup & updates"))
+        .child(toggle(
+            k,
+            "Check for updates on startup (packaged installs)",
+            s.settings.window.check_updates_on_startup,
+            |st| {
+                st.settings.window.check_updates_on_startup =
+                    !st.settings.window.check_updates_on_startup;
+            },
+            "sync-check-updates",
+        ))
+        .child(
+            row()
+                .gap(8.0)
+                .child(
+                    Button::new("Export settings…")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|st: &mut State, tx: &mut Tx| {
+                            st.persist_settings();
+                            let options = FileDialogOptions {
+                                title: "Export settings".into(),
+                                ..Default::default()
+                            }
+                            .filter("JSON", &["json"]);
+                            tx.save_file(options, |st: &mut State, result, _| match result {
+                                Ok(Some(path)) => {
+                                    match std::fs::copy(session::settings_path(), &path) {
+                                        Ok(_) => {
+                                            st.settings_note =
+                                                format!("Exported settings to {}", path.display());
+                                        }
+                                        Err(e) => {
+                                            st.settings_note = format!("Export failed: {e}");
+                                        }
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(e) => st.settings_note = format!("Export failed: {e}"),
+                            });
+                        })
+                        .build(k)
+                        .key("export-settings"),
+                )
+                .child(
+                    Button::new("Import settings…")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|_st: &mut State, tx: &mut Tx| {
+                            let options = FileDialogOptions {
+                                title: "Import settings".into(),
+                                ..Default::default()
+                            }
+                            .filter("JSON", &["json"]);
+                            tx.open_file(options, |st: &mut State, result, _| match result {
+                                Ok(Some(path)) => match std::fs::read_to_string(&path) {
+                                    Ok(text) => {
+                                        if let Err(e) =
+                                            std::fs::write(session::settings_path(), text)
+                                        {
+                                            st.settings_note = format!("Import failed: {e}");
+                                        } else {
+                                            st.reload_settings_from_disk();
+                                            st.settings_note = "Imported settings".into();
+                                        }
+                                    }
+                                    Err(e) => st.settings_note = format!("Import failed: {e}"),
+                                },
+                                Ok(None) => {}
+                                Err(e) => st.settings_note = format!("Import failed: {e}"),
+                            });
+                        })
+                        .build(k)
+                        .key("import-settings"),
+                ),
+        )
+        .child(
+            text("Updater checks stay Later.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        )
+}
+
+fn reserved_hotkey(spec: &str) -> bool {
+    matches!(
+        spec,
+        "Ctrl+L" | "Ctrl+G" | "Ctrl+P" | "Tab" | "Ctrl+l" | "Ctrl+g" | "Ctrl+p"
+    )
+}
+
+fn select_of(s: &State, key: &str) -> rune_kit::SelectState {
+    s.select_states.get(key).copied().unwrap_or_default()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn labeled_select(
+    k: &Kit,
+    layer: &mut Vec<El>,
+    label: &str,
+    key: &str,
+    options: &[SelectOption],
+    current: Option<&str>,
+    state: &rune_kit::SelectState,
+    on_choose: impl Fn(&mut State, &str, &mut Tx) + Clone + 'static,
+) -> El {
+    let key_owned = key.to_string();
+    Field::new()
+        .label(label)
+        .control(
+            Select::options(key, options.iter().cloned())
+                .appearance(SelectAppearance::Field)
+                .fill()
+                .current(current)
+                .label(label)
+                .open_state(state, move |st: &mut State| st.select_state(&key_owned))
+                .on_choose(on_choose)
+                .build(k, layer),
+        )
+        .build(k)
+}
+
+fn section_title(k: &Kit, title: &str) -> El {
+    text(title.to_string())
+        .font(FONT_SECTION)
+        .color(k.c.text_base)
+}
+
+fn labeled_input(
+    k: &Kit,
+    label: &str,
+    edit: &TextEdit,
+    placeholder: &str,
+    key: &str,
+    on_edit: impl Fn(&mut State) -> &mut TextEdit + Clone + 'static,
+) -> El {
+    labeled_input_owned(k, label, edit, placeholder, key.to_string(), on_edit)
+}
+
+fn labeled_input_owned(
+    k: &Kit,
+    label: &str,
+    edit: &TextEdit,
+    placeholder: &str,
+    key: String,
+    on_edit: impl Fn(&mut State) -> &mut TextEdit + Clone + 'static,
+) -> El {
+    Field::new()
+        .label(label)
+        .control(
+            TextInput::new(edit)
+                .label(label)
+                .placeholder(placeholder)
+                .width(None)
+                .on_edit(on_edit)
+                .build(k)
+                .key(key),
+        )
+        .build(k)
+}
+
+fn toggle(
+    k: &Kit,
+    label: &str,
+    checked: bool,
+    toggle: impl Fn(&mut State) + 'static,
+    key: &'static str,
+) -> El {
+    Switch::new(checked)
+        .label(label)
+        .on_toggle(move |st: &mut State| {
+            toggle(st);
+            st.persist_settings();
+        })
+        .build(k)
+        .key(key)
 }
 
 fn snippet_name_mut(st: &mut State, i: usize) -> &mut rune::TextEdit {
@@ -338,101 +1526,65 @@ fn clamp_snippet_i(st: &mut State, i: usize) -> usize {
     i.min(st.snippet_edits.len() - 1)
 }
 
-fn status_body(s: &State, k: &Kit) -> El {
-    col()
-        .key("settings-status")
-        .w_full()
-        .gap(10.0)
-        .child(section_title(k, "Footer status bar"))
-        .child(footer_switch(
-            k,
-            "Show path (CWD)",
-            s.settings.footer.show_cwd,
-            |st| {
-                st.settings.footer.show_cwd = !st.settings.footer.show_cwd;
-            },
-            "show-cwd",
-        ))
-        .child(footer_switch(
-            k,
-            "Show Git",
-            s.settings.footer.show_git,
-            |st| {
-                st.settings.footer.show_git = !st.settings.footer.show_git;
-            },
-            "show-git",
-        ))
-        .child(footer_switch(
-            k,
-            "Show OpenCode",
-            s.settings.footer.show_opencode,
-            |st| {
-                st.settings.footer.show_opencode = !st.settings.footer.show_opencode;
-            },
-            "show-opencode",
-        ))
+fn profile_name_mut(st: &mut State, i: usize) -> &mut TextEdit {
+    let i = i.min(st.profile_edits.len().saturating_sub(1));
+    &mut st.profile_edits[i].name
+}
+fn profile_command_mut(st: &mut State, i: usize) -> &mut TextEdit {
+    let i = i.min(st.profile_edits.len().saturating_sub(1));
+    &mut st.profile_edits[i].command
+}
+fn profile_args_mut(st: &mut State, i: usize) -> &mut TextEdit {
+    let i = i.min(st.profile_edits.len().saturating_sub(1));
+    &mut st.profile_edits[i].args
+}
+fn profile_env_mut(st: &mut State, i: usize) -> &mut TextEdit {
+    let i = i.min(st.profile_edits.len().saturating_sub(1));
+    &mut st.profile_edits[i].env
+}
+fn project_path_mut(st: &mut State, i: usize) -> &mut TextEdit {
+    let i = i.min(st.project_edits.len().saturating_sub(1));
+    &mut st.project_edits[i].path
+}
+fn quick_label_mut(st: &mut State, i: usize) -> &mut TextEdit {
+    let i = i.min(st.quick_edits.len().saturating_sub(1));
+    &mut st.quick_edits[i].label
+}
+fn quick_command_mut(st: &mut State, i: usize) -> &mut TextEdit {
+    let i = i.min(st.quick_edits.len().saturating_sub(1));
+    &mut st.quick_edits[i].command
+}
+fn agent_label_mut(st: &mut State, i: usize) -> &mut TextEdit {
+    let i = i.min(st.agent_edits.len().saturating_sub(1));
+    &mut st.agent_edits[i].label
+}
+fn agent_command_mut(st: &mut State, i: usize) -> &mut TextEdit {
+    let i = i.min(st.agent_edits.len().saturating_sub(1));
+    &mut st.agent_edits[i].command
+}
+fn agent_continue_mut(st: &mut State, i: usize) -> &mut TextEdit {
+    let i = i.min(st.agent_edits.len().saturating_sub(1));
+    &mut st.agent_edits[i].continue_command
 }
 
-fn agent_body(s: &State, k: &Kit) -> El {
-    col()
-        .key("settings-agent")
-        .w_full()
-        .gap(12.0)
-        .child(section_title(k, "OpenCode"))
-        .child(
-            Switch::new(s.settings.agent.show_pane_labels)
-                .label("Show agent session titles on tabs")
-                .on_toggle(|st: &mut State| {
-                    st.settings.agent.show_pane_labels = !st.settings.agent.show_pane_labels;
-                    st.persist_settings();
-                })
-                .build(k)
-                .key("show-pane-labels"),
-        )
-        .child(
-            text("Launch with Ctrl+Shift+O or the OC buttons. Session titles refresh in the background.")
-                .font(FONT_HINT)
-                .color(k.c.text_muted),
-        )
+fn move_profile(st: &mut State, i: usize, dir: i32) {
+    let j = i as i32 + dir;
+    if j < 0 || j as usize >= st.profile_edits.len() {
+        return;
+    }
+    st.profile_edits.swap(i, j as usize);
+    st.apply_settings_live();
 }
 
-fn section_title(k: &Kit, title: &str) -> El {
-    text(title).font(FONT_SECTION).color(k.c.text_base)
-}
-
-fn labeled_input(
-    k: &Kit,
-    label: &str,
-    edit: &TextEdit,
-    placeholder: &str,
-    on_edit: impl Fn(&mut State) -> &mut TextEdit + Clone + 'static,
-) -> El {
-    Field::new()
-        .label(label)
-        .control(
-            TextInput::new(edit)
-                .label(label)
-                .placeholder(placeholder)
-                .width(None)
-                .on_edit(on_edit)
-                .build(k),
-        )
-        .build(k)
-}
-
-fn footer_switch(
-    k: &Kit,
-    label: &str,
-    checked: bool,
-    toggle: impl Fn(&mut State) + 'static,
-    key: &'static str,
-) -> El {
-    Switch::new(checked)
-        .label(label)
-        .on_toggle(move |st: &mut State| {
-            toggle(st);
-            st.persist_settings();
-        })
-        .build(k)
-        .key(key)
+fn move_module(st: &mut State, i: usize, dir: i32) {
+    if st.settings.footer.modules_order.is_empty() {
+        st.settings.footer.modules_order =
+            vec!["git".into(), "opencode".into(), "sys".into(), "cwd".into()];
+    }
+    let j = i as i32 + dir;
+    if j < 0 || j as usize >= st.settings.footer.modules_order.len() {
+        return;
+    }
+    st.settings.footer.modules_order.swap(i, j as usize);
+    st.persist_settings();
 }

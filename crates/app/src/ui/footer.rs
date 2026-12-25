@@ -28,35 +28,78 @@ pub fn footer(k: &Kit, s: &State) -> El {
         String::new()
     };
 
-    let mut bar = row()
+    let mut sys = String::new();
+    if s.settings.footer.show_sys {
+        let mut parts = Vec::new();
+        if s.settings.footer.show_cpu {
+            parts.push(format!("CPU {:.0}%", s.status.cpu_percent));
+        }
+        if s.settings.footer.show_mem {
+            parts.push(format!(
+                "MEM {:.1}/{:.1} GB",
+                s.status.mem_used_gb, s.status.mem_total_gb
+            ));
+        }
+        sys = parts.join(" · ");
+    }
+
+    let order = if s.settings.footer.modules_order.is_empty() {
+        vec![
+            "git".to_string(),
+            "opencode".to_string(),
+            "sys".to_string(),
+            "cwd".to_string(),
+        ]
+    } else {
+        s.settings.footer.modules_order.clone()
+    };
+
+    let mut left = row().gap(12.0).center_y();
+    let mut right = row().gap(12.0).center_y();
+    let mut oc_on_right = false;
+
+    for id in &order {
+        match id.as_str() {
+            "cwd" if s.settings.footer.show_cwd => {
+                left = left.child(text(shorten_cwd(&cwd)).font(FONT_UI).color(k.c.text_muted));
+            }
+            "git" if !git.is_empty() => {
+                left = left.child(text(git.clone()).font(FONT_UI).color(k.c.text_base));
+            }
+            "sys" if !sys.is_empty() => {
+                left = left.child(text(sys.clone()).font(FONT_UI).color(k.c.text_muted));
+            }
+            "opencode" if !oc.is_empty() => {
+                oc_on_right = true;
+            }
+            _ => {}
+        }
+    }
+
+    if oc_on_right {
+        right = right.child(
+            Button::new(oc)
+                .on_press(|st: &mut State| {
+                    let id = st.status.oc_session_id.clone();
+                    st.launch_agent(id.as_deref());
+                })
+                .build(k)
+                .key("footer-oc")
+                .label("Open agent session"),
+        );
+    }
+
+    row()
         .key("footer")
         .w_full()
         .h(FOOTER_H)
         .px(10.0)
         .gap(12.0)
         .center_y()
-        .fill(k.c.bg_deep);
-
-    if s.settings.footer.show_cwd {
-        bar = bar.child(text(shorten_cwd(&cwd)).font(FONT_UI).color(k.c.text_muted));
-    }
-    if !git.is_empty() {
-        bar = bar.child(text(git).font(FONT_UI).color(k.c.text_base));
-    }
-    bar = bar.child(spacer());
-    if !oc.is_empty() {
-        bar = bar.child(
-            Button::new(oc)
-                .on_press(|st: &mut State| {
-                    let id = st.status.oc_session_id.clone();
-                    st.launch_opencode(id.as_deref());
-                })
-                .build(k)
-                .key("footer-oc")
-                .label("Open OpenCode session"),
-        );
-    }
-    bar
+        .fill(k.c.bg_deep)
+        .child(left)
+        .child(spacer())
+        .child(right)
 }
 
 fn shorten_cwd(cwd: &str) -> String {

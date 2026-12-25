@@ -16,3 +16,6 @@ hot = ["app/hot"]
 app = { path = "../app" }
 rune = { workspace = true }
 session = { path = "../session" }
+
+[build-dependencies]
+winres = "0.1"

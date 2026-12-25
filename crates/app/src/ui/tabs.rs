@@ -22,8 +22,26 @@ pub fn tab_bar(k: &Kit, s: &State) -> El {
         bar = bar.child(tab_chip(k, tab, i, s.active_tab == i, s));
     }
 
+    bar = bar.child(spacer());
+    for (i, qc) in s.settings.terminal.quick_commands.iter().enumerate() {
+        if qc.label.trim().is_empty() {
+            continue;
+        }
+        let idx = i;
+        bar = bar.child(
+            Button::new(qc.label.clone())
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |st: &mut State| {
+                    st.ensure_shells();
+                    st.run_quick_command(idx);
+                })
+                .build(k)
+                .key(format!("quick-cmd-{i}"))
+                .label(qc.command.clone()),
+        );
+    }
+    let agent_label = s.active_agent_label();
     bar = bar
-        .child(spacer())
         .child(
             Button::new("+")
                 .on_press(|st: &mut State| {
@@ -35,14 +53,14 @@ pub fn tab_bar(k: &Kit, s: &State) -> El {
                 .label("New tab"),
         )
         .child(
-            Button::new("OC")
+            Button::new(agent_label)
                 .on_press(|st: &mut State| {
                     st.ensure_shells();
-                    st.launch_opencode(None);
+                    st.launch_agent(None);
                 })
                 .build(k)
                 .key("oc-launch")
-                .label("Open OpenCode"),
+                .label("Open agent"),
         )
         .child(
             Button::new("⌘P")

@@ -5,12 +5,15 @@
 pub mod agent;
 pub mod cli;
 pub mod crash;
+pub mod env_hooks;
 pub mod git;
 pub mod palette;
 pub mod panes;
+pub mod process;
 pub mod settings;
 pub mod shell_memory;
 pub mod snippets;
+pub mod sys;
 
 pub use agent::{
     FOOTER_LIMIT, OpencodeSession, OpencodeStatus, get_opencode_status, interrupt_bytes,
@@ -21,6 +24,7 @@ pub use crash::{
     crash_log_name, format_crash_report, install_panic_hook, log_current_panic, logs_dir,
     write_crash_report,
 };
+pub use env_hooks::build_env_hooks;
 pub use git::{
     GitStatus, find_repo_root, get_git_status, get_remote_url, git_action, list_local_branches,
 };
@@ -34,8 +38,12 @@ pub use panes::{
     remove_leaf, save_session, split_leaf, total_panes, update_split_ratio,
 };
 pub use settings::{
-    AppSettings, CommandSnippet, SETTINGS_SCHEMA_VERSION, SettingsLoad, config_dir, load_settings,
-    migrate_settings, new_snippet_id, save_settings, session_path, settings_path,
+    AgentEnvHooks, AgentSettings, AgentTool, AppSettings, CommandSnippet, FooterSettings, Hotkeys,
+    PluginsSettings, ProjectProfileRule, QuakeSettings, QuickCommand, SETTINGS_SCHEMA_VERSION,
+    SettingsLoad, ShellProfile, StartupSettings, SyncSettings, TabsSettings, TerminalSettings,
+    ThemeSettings, TraySettings, WindowSettings, config_dir, default_agent_tools, default_hotkeys,
+    default_profiles, load_settings, migrate_settings, new_snippet_id, profile_for_cwd,
+    save_settings, session_path, settings_path,
 };
 pub use shell_memory::{
     PALETTE_RECENT_CMDS, PALETTE_RECENT_DIRS, RECENT_COMMANDS_CAP, RECENT_DIRS_CAP,
@@ -46,3 +54,4 @@ pub use snippets::{
     snippet_template_already_present, snippet_template_palette_id, snippet_templates,
     snippet_templates_for_palette, template_to_snippet,
 };
+pub use sys::{SysSample, sample_sys};

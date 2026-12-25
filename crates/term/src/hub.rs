@@ -22,7 +22,7 @@ use crate::profiles::{
     ResolvedProfile, ShellProfile, default_profile_id, pick_profile, resolve_profile,
     resolve_spawn_cwd,
 };
-use crate::rows::{TermGeom, VisibleSnapshot, extract_visible};
+use crate::rows::{TermGeom, ThemeColors, VisibleSnapshot, extract_visible_with_theme};
 use crate::select::{CellPos, TermSelection, line_bounds, selected_text, view_selection, word_at};
 
 /// Hard ceiling matching Electron MAX_LIVE_PTYS.
@@ -74,6 +74,7 @@ struct PaneInner {
     selection: Option<TermSelection>,
     cols: u16,
     rows: u16,
+    theme: ThemeColors,
 }
 
 pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
@@ -97,6 +98,30 @@ impl PaneHandle {
         let mut g = self.inner.lock();
         g.drain_events();
         g.snapshot.clone()
+    }
+
+    fn set_theme(&self, theme: ThemeColors) {
+        let mut g = self.inner.lock();
+        if g.theme == theme {
+            return;
+        }
+        g.theme = theme;
+        g.bump();
+    }
+
+    pub fn app_cursor(&self) -> bool {
+        self.inner.lock().term.mode().contains(TermMode::APP_CURSOR)
+    }
+
+    pub fn clear_buffer(&self) {
+        let mut g = self.inner.lock();
+        // MutexGuard does not split-borrow fields; rebind so parser + term can be borrowed together.
+        let inner = &mut *g;
+        inner
+            .parser
+            .advance(&mut inner.term, b"\x1b[2J\x1b[3J\x1b[H");
+        g.selection = None;
+        g.bump();
     }
 
     pub fn cwd(&self) -> PathBuf {
@@ -306,7 +331,7 @@ impl PaneInner {
 
     fn bump(&mut self) {
         self.revision = self.revision.wrapping_add(1);
-        let mut snap = extract_visible(&self.term, self.revision);
+        let mut snap = extract_visible_with_theme(&self.term, self.revision, self.theme);
         snap.selection = self.selection.and_then(view_selection);
         self.snapshot = snap;
     }
@@ -342,6 +367,7 @@ pub struct TermHub {
     default_profile: Mutex<String>,
     pty_system: Box<dyn PtySystem + Send>,
     scrollback: Mutex<usize>,
+    theme: Mutex<ThemeColors>,
     waker: Arc<Mutex<Option<WakeFn>>>,
 }
 
@@ -361,7 +387,20 @@ impl TermHub {
             default_profile: Mutex::new(default_profile),
             pty_system: native_pty_system(),
             scrollback: Mutex::new(5_000),
+            theme: Mutex::new(ThemeColors::default()),
             waker: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn set_theme_colors(&self, theme: ThemeColors) {
+        let mut current = self.theme.lock();
+        if *current == theme {
+            return;
+        }
+        *current = theme;
+        drop(current);
+        for pane in self.panes.lock().values() {
+            pane.set_theme(theme);
         }
     }
 
@@ -428,6 +467,7 @@ impl TermHub {
         let cwd_path = resolve_spawn_cwd(cwd.unwrap_or(""));
 
         let history = *self.scrollback.lock();
+        let theme = *self.theme.lock();
         let handle = spawn_pane(
             self.pty_system.as_ref(),
             PaneId::new(id.clone()),
@@ -437,6 +477,7 @@ impl TermHub {
                 cols: cols.max(1),
                 rows: rows.max(1),
                 history,
+                theme,
                 waker: self.waker.clone(),
             },
         )?;
@@ -476,6 +517,7 @@ struct SpawnOpts {
     cols: u16,
     rows: u16,
     history: usize,
+    theme: ThemeColors,
     waker: Arc<Mutex<Option<WakeFn>>>,
 }
 
@@ -490,6 +532,7 @@ fn spawn_pane(
         cols,
         rows,
         history,
+        theme,
         waker,
     } = opts;
     let pair = pty_system
@@ -528,7 +571,7 @@ fn spawn_pane(
         ..TermConfig::default()
     };
     let term = Term::new(config, &geom, proxy);
-    let snapshot = extract_visible(&term, 0);
+    let snapshot = extract_visible_with_theme(&term, 0, theme);
 
     let alive = Arc::new(AtomicBool::new(true));
     let rev = Arc::new(AtomicU64::new(0));
@@ -538,6 +581,7 @@ fn spawn_pane(
         writer,
         cwd,
         geom,
+        theme,
         revision: 0,
         snapshot,
         event_rx,

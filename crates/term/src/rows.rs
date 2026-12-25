@@ -90,10 +90,48 @@ impl Dimensions for TermGeom {
     }
 }
 
-const DEFAULT_FG: Rgb8 = Rgb8::new(0xcc, 0xcc, 0xcc);
-const DEFAULT_BG: Rgb8 = Rgb8::new(0x1e, 0x1e, 0x1e);
+pub const DEFAULT_FG: Rgb8 = Rgb8::new(0xcc, 0xcc, 0xcc);
+pub const DEFAULT_BG: Rgb8 = Rgb8::new(0x1e, 0x1e, 0x1e);
 
-fn named_rgb(named: NamedColor) -> Rgb8 {
+/// Default cell colors from settings theme. ANSI named/indexed colors stay on the xterm palette.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThemeColors {
+    pub fg: Rgb8,
+    pub bg: Rgb8,
+}
+
+impl Default for ThemeColors {
+    fn default() -> Self {
+        Self {
+            fg: DEFAULT_FG,
+            bg: DEFAULT_BG,
+        }
+    }
+}
+
+impl ThemeColors {
+    pub fn from_hex(fg: &str, bg: &str) -> Self {
+        Self {
+            fg: parse_hex_rgb(fg).unwrap_or(DEFAULT_FG),
+            bg: parse_hex_rgb(bg).unwrap_or(DEFAULT_BG),
+        }
+    }
+}
+
+pub fn parse_hex_rgb(s: &str) -> Option<Rgb8> {
+    let s = s.trim().trim_start_matches('#');
+    if s.len() != 6 {
+        return None;
+    }
+    let n = u32::from_str_radix(s, 16).ok()?;
+    Some(Rgb8::new(
+        ((n >> 16) & 0xff) as u8,
+        ((n >> 8) & 0xff) as u8,
+        (n & 0xff) as u8,
+    ))
+}
+
+fn named_rgb(named: NamedColor, theme: ThemeColors) -> Rgb8 {
     match named {
         NamedColor::Black => Rgb8::new(0x00, 0x00, 0x00),
         NamedColor::Red => Rgb8::new(0xcd, 0x31, 0x31),
@@ -111,23 +149,23 @@ fn named_rgb(named: NamedColor) -> Rgb8 {
         NamedColor::BrightMagenta => Rgb8::new(0xd6, 0x70, 0xd6),
         NamedColor::BrightCyan => Rgb8::new(0x29, 0xb8, 0xdb),
         NamedColor::BrightWhite => Rgb8::new(0xe5, 0xe5, 0xe5),
-        NamedColor::Foreground => DEFAULT_FG,
-        NamedColor::Background => DEFAULT_BG,
-        NamedColor::Cursor => DEFAULT_FG,
-        _ => DEFAULT_FG,
+        NamedColor::Foreground => theme.fg,
+        NamedColor::Background => theme.bg,
+        NamedColor::Cursor => theme.fg,
+        _ => theme.fg,
     }
 }
 
-fn resolve_color(c: AColor, cell_fg: bool) -> Rgb8 {
-    let fallback = if cell_fg { DEFAULT_FG } else { DEFAULT_BG };
+fn resolve_color(c: AColor, cell_fg: bool, theme: ThemeColors) -> Rgb8 {
+    let fallback = if cell_fg { theme.fg } else { theme.bg };
     match c {
-        AColor::Named(n) => named_rgb(n),
+        AColor::Named(n) => named_rgb(n, theme),
         AColor::Spec(rgb) => Rgb8::new(rgb.r, rgb.g, rgb.b),
-        AColor::Indexed(i) => indexed_rgb(i).unwrap_or(fallback),
+        AColor::Indexed(i) => indexed_rgb(i, theme).unwrap_or(fallback),
     }
 }
 
-fn indexed_rgb(i: u8) -> Option<Rgb8> {
+fn indexed_rgb(i: u8, theme: ThemeColors) -> Option<Rgb8> {
     if i < 16 {
         let named = match i {
             0 => NamedColor::Black,
@@ -147,7 +185,7 @@ fn indexed_rgb(i: u8) -> Option<Rgb8> {
             14 => NamedColor::BrightCyan,
             _ => NamedColor::BrightWhite,
         };
-        return Some(named_rgb(named));
+        return Some(named_rgb(named, theme));
     }
     if (16..232).contains(&i) {
         let n = i - 16;
@@ -165,6 +203,14 @@ fn indexed_rgb(i: u8) -> Option<Rgb8> {
 }
 
 pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
+    extract_visible_with_theme(term, revision, ThemeColors::default())
+}
+
+pub fn extract_visible_with_theme<T>(
+    term: &Term<T>,
+    revision: u64,
+    theme: ThemeColors,
+) -> VisibleSnapshot {
     let cols = term.columns();
     let rows = term.screen_lines();
     let mut lines = Vec::with_capacity(rows);
@@ -177,7 +223,7 @@ pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
         let mut spacers = Vec::with_capacity(cols);
         let mut runs: Vec<ColorRun> = Vec::new();
         let mut run_start = 0usize;
-        let mut run_fg = DEFAULT_FG;
+        let mut run_fg = theme.fg;
         let mut run_bg: Option<Rgb8> = None;
 
         for col in 0..cols {
@@ -190,10 +236,10 @@ pub fn extract_visible<T>(term: &Term<T>, revision: u64) -> VisibleSnapshot {
             spacers.push(spacer);
             text.push(ch);
 
-            let fg = resolve_color(cell.fg, true);
+            let fg = resolve_color(cell.fg, true, theme);
             let bg = {
-                let b = resolve_color(cell.bg, false);
-                if b == DEFAULT_BG { None } else { Some(b) }
+                let b = resolve_color(cell.bg, false, theme);
+                if b == theme.bg { None } else { Some(b) }
             };
 
             if col == 0 {
@@ -275,6 +321,27 @@ mod tests {
             snap.lines[0].text.starts_with("hi"),
             "{:?}",
             snap.lines[0].text
+        );
+    }
+
+    #[test]
+    fn default_cells_follow_theme_fg() {
+        let geom = TermGeom::new(8, 2);
+        let mut term = Term::new(Config::default(), &geom, VoidListener);
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut term, b"A");
+        let theme = ThemeColors::from_hex("#07f217", "#000000");
+        let snap = extract_visible_with_theme(&term, 1, theme);
+        let run = snap.lines[0]
+            .runs
+            .iter()
+            .find(|r| r.start == 0)
+            .expect("first run");
+        assert_eq!(run.fg, Rgb8::new(0x07, 0xf2, 0x17));
+        assert_ne!(run.fg, DEFAULT_FG, "theme fg must replace hardcoded gray");
+        assert!(
+            snap.lines[0].runs.iter().all(|r| r.bg.is_none()),
+            "default background should stay unset so the pane fill can paint theme bg"
         );
     }
 

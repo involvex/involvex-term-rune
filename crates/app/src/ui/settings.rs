@@ -90,7 +90,7 @@ fn appearance_body(s: &State, k: &Kit) -> El {
             k,
             "Foreground",
             &s.edit_fg,
-            "Hex color, e.g. #cccccc",
+            "Hex color, e.g. #07f217",
             |st| &mut st.edit_fg,
         ))
         .child(labeled_input(
@@ -99,6 +99,13 @@ fn appearance_body(s: &State, k: &Kit) -> El {
             &s.edit_font_family,
             "Primary monospace family",
             |st| &mut st.edit_font_family,
+        ))
+        .child(labeled_input(
+            k,
+            "Font fallback",
+            &s.edit_font_fallback,
+            "Nerd Font and emoji fallbacks",
+            |st| &mut st.edit_font_fallback,
         ))
         .child(labeled_input(
             k,
@@ -147,6 +154,79 @@ fn terminal_body(s: &State, k: &Kit) -> El {
                 .font(FONT_HINT)
                 .color(k.c.text_muted),
         )
+        .child(section_title(k, "Terminal"))
+        .child(
+            Switch::new(s.settings.terminal.copy_on_select)
+                .label("Copy on select")
+                .on_toggle(|st: &mut State| {
+                    st.settings.terminal.copy_on_select = !st.settings.terminal.copy_on_select;
+                    st.persist_settings();
+                })
+                .build(k)
+                .key("copy-on-select"),
+        )
+        .child(
+            Switch::new(s.settings.terminal.cursor_blink)
+                .label("Cursor blink")
+                .on_toggle(|st: &mut State| {
+                    st.settings.terminal.cursor_blink = !st.settings.terminal.cursor_blink;
+                    st.persist_settings();
+                })
+                .build(k)
+                .key("cursor-blink"),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(
+                    Button::new("Block cursor")
+                        .variant(
+                            if s.settings
+                                .terminal
+                                .cursor_style
+                                .eq_ignore_ascii_case("bar")
+                            {
+                                ButtonVariant::Ghost
+                            } else {
+                                ButtonVariant::Contrast
+                            },
+                        )
+                        .on_press(|st: &mut State| {
+                            st.settings.terminal.cursor_style = "block".into();
+                            st.persist_settings();
+                        })
+                        .build(k)
+                        .key("cursor-block"),
+                )
+                .child(
+                    Button::new("Bar cursor")
+                        .variant(
+                            if s.settings
+                                .terminal
+                                .cursor_style
+                                .eq_ignore_ascii_case("bar")
+                            {
+                                ButtonVariant::Contrast
+                            } else {
+                                ButtonVariant::Ghost
+                            },
+                        )
+                        .on_press(|st: &mut State| {
+                            st.settings.terminal.cursor_style = "bar".into();
+                            st.persist_settings();
+                        })
+                        .build(k)
+                        .key("cursor-bar"),
+                ),
+        )
+        .child(labeled_input(
+            k,
+            "Scrollback",
+            &s.edit_scrollback,
+            "Lines (100–100000)",
+            |st| &mut st.edit_scrollback,
+        ))
         .child(section_title(k, "Command snippets"))
         .child(
             text(
@@ -290,24 +370,6 @@ fn status_body(s: &State, k: &Kit) -> El {
                 st.settings.footer.show_opencode = !st.settings.footer.show_opencode;
             },
             "show-opencode",
-        ))
-        .child(footer_switch(
-            k,
-            "Show CPU",
-            s.settings.footer.show_cpu,
-            |st| {
-                st.settings.footer.show_cpu = !st.settings.footer.show_cpu;
-            },
-            "show-cpu",
-        ))
-        .child(footer_switch(
-            k,
-            "Show memory",
-            s.settings.footer.show_mem,
-            |st| {
-                st.settings.footer.show_mem = !st.settings.footer.show_mem;
-            },
-            "show-mem",
         ))
 }
 

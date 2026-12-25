@@ -1,6 +1,7 @@
 //! Hot-patchable shell. Prefer editing function bodies under `rune dev`.
 
-use rune::{Cx, El, Key, KeyEvent, Tx, col, el};
+use rune::{Cx, El, Key, KeyEvent, Tx, col, el, row};
+use rune_kit::{Button, ButtonVariant, Dialog};
 use session::SplitDir;
 
 use crate::State;
@@ -23,6 +24,32 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     settings::mount(s, k, &mut layer);
     palette::mount(s, k, &mut layer);
+    if s.pending_close_tab.is_some() {
+        Dialog::new("confirm-close-tab", "Close tab?")
+            .description("This tab still has a running shell.")
+            .open(true)
+            .on_close(|st: &mut State| st.cancel_close_tab())
+            .footer(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .justify_end()
+                    .child(
+                        Button::new("Cancel")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|st: &mut State| st.cancel_close_tab())
+                            .build(k)
+                            .key("confirm-close-cancel"),
+                    )
+                    .child(
+                        Button::new("Close tab")
+                            .on_press(|st: &mut State| st.confirm_close_tab())
+                            .build(k)
+                            .key("confirm-close-ok"),
+                    ),
+            )
+            .build(k, &mut layer);
+    }
 
     let title_strip = el()
         .key("titlebar")
@@ -57,6 +84,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(k.c.bg_base)
         .focusable(true)
         .on_key(global_keys)
+        .on_press(|st: &mut State| {
+            st.term_menu = None;
+        })
         .child(title_strip)
         .child(tabbar)
         .child(hairline);
@@ -83,6 +113,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn global_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if matches!(ev.key, Key::Escape) && s.term_menu.is_some() {
+        s.term_menu = None;
+        return true;
+    }
+    if matches!(ev.key, Key::Escape) && s.pending_close_tab.is_some() {
+        s.cancel_close_tab();
+        return true;
+    }
     if palette::palette_keys(s, ev, tx) {
         return true;
     }

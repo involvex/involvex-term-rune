@@ -1,8 +1,9 @@
 //! OpenCode session poll + launch helpers (type into the pane).
 
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
+
+use crate::process::command;
 
 use parking_lot::Mutex;
 
@@ -44,13 +45,13 @@ pub fn opencode_available() -> bool {
         return v;
     }
     let ok = if cfg!(windows) {
-        Command::new("where.exe")
+        command("where.exe")
             .arg("opencode")
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false)
     } else {
-        Command::new("which")
+        command("which")
             .arg("opencode")
             .output()
             .map(|o| o.status.success())
@@ -111,7 +112,7 @@ pub fn get_opencode_status(cwd: &str, limit: usize) -> OpencodeStatus {
         return st;
     }
 
-    let out = Command::new("opencode")
+    let out = command("opencode")
         .args(["session", "list", "--json"])
         .output();
     let mut sessions = match out {

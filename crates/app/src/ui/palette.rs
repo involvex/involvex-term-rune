@@ -8,48 +8,57 @@ use crate::{PaletteAction, PaletteItem, State};
 const FONT_TITLE: TextStyle = TextStyle::new(13.0, 560.0).lh(18.0);
 const FONT_HINT: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
 
+fn hotkey_hint(s: &State, id: &str, fallback: &str) -> String {
+    s.settings
+        .hotkeys
+        .get(id)
+        .cloned()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
 pub fn catalog(s: &State) -> Vec<PaletteItem> {
     let mut items = vec![
         item(
             "cmd:new-tab",
             "New tab",
-            "Ctrl+Shift+T",
+            hotkey_hint(s, "new-tab", "Ctrl+Shift+T"),
             PaletteAction::NewTab,
         ),
         item(
             "cmd:close-tab",
             "Close active tab",
-            "Ctrl+Shift+W",
+            hotkey_hint(s, "close-tab", "Ctrl+Shift+W"),
             PaletteAction::CloseTab,
         ),
         item(
             "cmd:split-pane",
             "Split pane horizontally",
-            "Shift+Alt+D",
+            hotkey_hint(s, "split-pane", "Shift+Alt+D"),
             PaletteAction::SplitH,
         ),
         item(
             "cmd:split-pane-vertical",
             "Split pane vertically",
-            "Shift+Alt+V",
+            hotkey_hint(s, "split-pane-vertical", "Shift+Alt+V"),
             PaletteAction::SplitV,
         ),
         item(
             "cmd:close-pane",
             "Close active pane",
-            "Shift+Alt+C",
+            hotkey_hint(s, "close-pane", "Shift+Alt+C"),
             PaletteAction::ClosePane,
         ),
         item(
             "cmd:settings",
             "Open settings",
-            "Ctrl+,",
+            hotkey_hint(s, "settings", "Ctrl+,"),
             PaletteAction::OpenSettings,
         ),
         item(
             "cmd:find",
             "Find in terminal…",
-            "Ctrl+Shift+F",
+            hotkey_hint(s, "find", "Ctrl+Shift+F"),
             PaletteAction::OpenFind,
         ),
         item(
@@ -60,8 +69,8 @@ pub fn catalog(s: &State) -> Vec<PaletteItem> {
         ),
         item(
             "cmd:opencode",
-            "Open OpenCode",
-            "Ctrl+Shift+O",
+            "Open agent",
+            hotkey_hint(s, "opencode", "Ctrl+Shift+O"),
             PaletteAction::OpenCode,
         ),
         item(

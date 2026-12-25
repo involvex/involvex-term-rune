@@ -357,13 +357,22 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
         {
             let cursor_color =
                 Color::srgb(parse_hex(&s.settings.terminal.cursor_color).unwrap_or(0x06d700));
-            let bar = s.settings.terminal.cursor_style.eq_ignore_ascii_case("bar");
+            let style = s.settings.terminal.cursor_style.to_ascii_lowercase();
+            let bar = style == "bar";
+            let underline = style == "underline";
             let cursor = el()
                 .key(format!("pane-{pane_id}-cursor"))
-                .absolute(cx as f32 * cell_w, cy as f32 * cell_h)
+                .absolute(
+                    cx as f32 * cell_w,
+                    if underline {
+                        cy as f32 * cell_h + (cell_h - 2.0).max(0.0)
+                    } else {
+                        cy as f32 * cell_h
+                    },
+                )
                 .w(if bar { 2.0 } else { cell_w })
-                .h(cell_h)
-                .fill(if bar {
+                .h(if underline { 2.0 } else { cell_h })
+                .fill(if bar || underline {
                     cursor_color
                 } else {
                     cursor_color.alpha(0.55)
@@ -682,51 +691,12 @@ fn parse_hex(s: &str) -> Option<u32> {
     term::parse_hex_rgb(s).map(Rgb8::to_srgb_u32)
 }
 
-fn chrome_owns_key(ev: &KeyEvent) -> bool {
-    if ev.mods.cmd
-        && ev.mods.shift
-        && !ev.mods.alt
-        && matches!(
-            ev.key,
-            Key::Command('p')
-                | Key::Command('f')
-                | Key::Command('t')
-                | Key::Command('w')
-                | Key::Command('o')
-        )
-    {
-        return true;
-    }
-    if ev.mods.cmd
-        && !ev.mods.shift
-        && !ev.mods.alt
-        && (matches!(&ev.key, Key::Text(t) if t == ",") || matches!(ev.key, Key::Command(',')))
-    {
-        return true;
-    }
-    if ev.mods.shift
-        && ev.mods.alt
-        && !ev.mods.cmd
-        && let Key::Text(t) = &ev.key
-    {
-        let c = t.to_ascii_lowercase();
-        if c == "d" || c == "v" || c == "c" {
-            return true;
-        }
-    }
-    false
-}
-
 fn handle_term_key(st: &mut State, pane_id: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if chrome_owns_key(ev) {
+    if crate::hotkeys::chrome_owns(st, ev) {
         return false;
     }
     if matches!(ev.key, Key::Escape) && st.term_menu.is_some() {
         st.term_menu = None;
-        return true;
-    }
-    if matches!(ev.key, Key::Command('f')) && ev.mods.cmd && ev.mods.shift && !ev.mods.alt {
-        st.open_find();
         return true;
     }
     if crate::ui::find::find_keys(st, ev, tx) {
@@ -930,29 +900,43 @@ mod tests {
 
     #[test]
     fn chrome_chords_are_not_shell_bytes() {
+        let mut state = State::default();
+        state.settings.hotkeys = session::default_hotkeys();
         let split = Mods {
             alt: true,
             shift: true,
             ..Mods::NONE
         };
-        assert!(chrome_owns_key(&ev(Key::Text("d".into()), split)));
-        assert!(chrome_owns_key(&ev(
-            Key::Command('t'),
-            Mods {
-                cmd: true,
-                ctrl: true,
-                shift: true,
-                ..Mods::NONE
-            }
-        )));
-        assert!(!chrome_owns_key(&ev(Key::Command('l'), {
-            Mods {
-                cmd: true,
-                ctrl: true,
-                ..Mods::NONE
-            }
-        })));
-        assert!(!chrome_owns_key(&ev(Key::Tab, Mods::NONE)));
+        assert!(crate::hotkeys::chrome_owns(
+            &state,
+            &ev(Key::Text("d".into()), split)
+        ));
+        assert!(crate::hotkeys::chrome_owns(
+            &state,
+            &ev(
+                Key::Command('t'),
+                Mods {
+                    cmd: true,
+                    ctrl: true,
+                    shift: true,
+                    ..Mods::NONE
+                }
+            )
+        ));
+        assert!(!crate::hotkeys::chrome_owns(
+            &state,
+            &ev(Key::Command('l'), {
+                Mods {
+                    cmd: true,
+                    ctrl: true,
+                    ..Mods::NONE
+                }
+            })
+        ));
+        assert!(!crate::hotkeys::chrome_owns(
+            &state,
+            &ev(Key::Tab, Mods::NONE)
+        ));
     }
 
     fn ctrl_mods() -> Mods {

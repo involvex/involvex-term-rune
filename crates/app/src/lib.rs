@@ -1,17 +1,21 @@
 #![forbid(unsafe_code)]
 
+mod hotkeys;
 mod ui;
 mod view;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::{AppSpec, Latest, TextEdit, Tx, Waker};
+use rune::{AppSpec, Latest, Shortcut, TextEdit, Tx, Waker};
+use rune_kit::{Hsv, NumberFieldState, SelectState, ShortcutRecorderState};
 use session::{
     AppSettings, CommandSnippet, PaneNode, Place, SessionState, SplitDir, TabState, can_add_pane,
     first_leaf_id, load_session, load_settings, new_pane_id, new_snippet_id, remove_leaf,
     save_session, save_settings, session_path, settings_path, split_leaf,
 };
+use term::ProfileKind;
 
 use crate::ui::find::HitSet;
 use term::TermHub;
@@ -27,8 +31,42 @@ const CURSOR_BLINK_SECS: f64 = 0.53;
 pub enum SettingsSection {
     Appearance = 0,
     Terminal = 1,
-    Status = 2,
-    Agent = 3,
+    Hotkeys = 2,
+    Status = 3,
+    Window = 4,
+    Agent = 5,
+    Plugins = 6,
+    Sync = 7,
+}
+
+impl SettingsSection {
+    pub const ALL: [SettingsSection; 8] = [
+        Self::Appearance,
+        Self::Terminal,
+        Self::Hotkeys,
+        Self::Status,
+        Self::Window,
+        Self::Agent,
+        Self::Plugins,
+        Self::Sync,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance",
+            Self::Terminal => "Terminal",
+            Self::Hotkeys => "Hotkeys",
+            Self::Status => "Status bar",
+            Self::Window => "Window",
+            Self::Agent => "Agent",
+            Self::Plugins => "Plugins",
+            Self::Sync => "Sync & data",
+        }
+    }
+
+    pub fn from_index(i: usize) -> Self {
+        Self::ALL.get(i).copied().unwrap_or(Self::Appearance)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -39,6 +77,9 @@ pub struct StatusSnap {
     pub oc_session_id: Option<String>,
     pub oc_tab_title: Option<String>,
     pub oc_sessions: Vec<(String, String)>,
+    pub cpu_percent: f32,
+    pub mem_used_gb: f32,
+    pub mem_total_gb: f32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -121,6 +162,311 @@ impl SnippetEdit {
     }
 }
 
+pub struct ProfileEdit {
+    pub id: String,
+    pub name: TextEdit,
+    pub kind: String,
+    pub command: TextEdit,
+    pub args: TextEdit,
+    pub env: TextEdit,
+}
+
+impl ProfileEdit {
+    fn from_profile(p: &session::ShellProfile) -> Self {
+        Self {
+            id: p.id.clone(),
+            name: TextEdit::new(p.name.clone()),
+            kind: p.kind.clone(),
+            command: TextEdit::new(p.command.clone().unwrap_or_default()),
+            args: TextEdit::new(p.args.clone().unwrap_or_default().join(" ")),
+            env: TextEdit::new(env_to_text(p.env.as_ref())),
+        }
+    }
+
+    pub fn blank() -> Self {
+        let id = format!(
+            "profile-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        );
+        Self {
+            id,
+            name: TextEdit::new("Custom shell"),
+            kind: "custom".into(),
+            command: TextEdit::new(""),
+            args: TextEdit::new(""),
+            env: TextEdit::new(""),
+        }
+    }
+
+    fn to_profile(&self) -> session::ShellProfile {
+        let command = self.command.text.trim();
+        let args = self.args.text.trim();
+        session::ShellProfile {
+            id: self.id.clone(),
+            name: self.name.text.trim().to_string(),
+            kind: self.kind.clone(),
+            command: if command.is_empty() {
+                None
+            } else {
+                Some(command.to_string())
+            },
+            args: if args.is_empty() {
+                None
+            } else {
+                Some(args.split_whitespace().map(str::to_string).collect())
+            },
+            env: text_to_env(&self.env.text),
+        }
+    }
+}
+
+pub struct QuickEdit {
+    pub id: String,
+    pub label: TextEdit,
+    pub command: TextEdit,
+    pub send_enter: bool,
+}
+
+impl QuickEdit {
+    fn from_quick(q: &session::QuickCommand) -> Self {
+        Self {
+            id: if q.id.is_empty() {
+                new_snippet_id()
+            } else {
+                q.id.clone()
+            },
+            label: TextEdit::new(q.label.clone()),
+            command: TextEdit::new(q.command.clone()),
+            send_enter: q.send_enter,
+        }
+    }
+
+    pub fn blank() -> Self {
+        Self {
+            id: format!("qc-{}", new_snippet_id()),
+            label: TextEdit::new("cmd"),
+            command: TextEdit::new(""),
+            send_enter: true,
+        }
+    }
+
+    fn to_quick(&self) -> session::QuickCommand {
+        session::QuickCommand {
+            id: self.id.clone(),
+            label: self.label.text.trim().to_string(),
+            command: self.command.text.trim().to_string(),
+            send_enter: self.send_enter,
+        }
+    }
+}
+
+pub struct ProjectEdit {
+    pub path: TextEdit,
+    pub profile_id: String,
+}
+
+impl ProjectEdit {
+    fn from_rule(rule: &session::ProjectProfileRule) -> Self {
+        Self {
+            path: TextEdit::new(rule.path.clone()),
+            profile_id: rule.profile_id.clone(),
+        }
+    }
+
+    pub fn blank(profile_id: String) -> Self {
+        Self {
+            path: TextEdit::new(""),
+            profile_id,
+        }
+    }
+}
+
+pub struct AgentEdit {
+    pub id: String,
+    pub name: String,
+    pub label: TextEdit,
+    pub command: TextEdit,
+    pub continue_command: TextEdit,
+    pub binary: String,
+    pub session_provider: String,
+}
+
+impl AgentEdit {
+    fn from_tool(t: &session::AgentTool) -> Self {
+        Self {
+            id: t.id.clone(),
+            name: t.name.clone(),
+            label: TextEdit::new(t.label.clone()),
+            command: TextEdit::new(t.command.clone()),
+            continue_command: TextEdit::new(t.continue_command.clone().unwrap_or_default()),
+            binary: t.binary.clone(),
+            session_provider: t.session_provider.clone(),
+        }
+    }
+
+    fn to_tool(&self) -> session::AgentTool {
+        let cont = self.continue_command.text.trim();
+        session::AgentTool {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            label: self.label.text.trim().to_string(),
+            binary: if self.binary.is_empty() {
+                self.command.text.trim().to_string()
+            } else {
+                self.binary.clone()
+            },
+            command: self.command.text.trim().to_string(),
+            continue_command: if cont.is_empty() {
+                None
+            } else {
+                Some(cont.to_string())
+            },
+            session_provider: self.session_provider.clone(),
+        }
+    }
+}
+
+fn env_to_text(env: Option<&HashMap<String, String>>) -> String {
+    let Some(env) = env else {
+        return String::new();
+    };
+    let mut rows: Vec<_> = env.iter().collect();
+    rows.sort_by(|a, b| a.0.cmp(b.0));
+    rows.into_iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn text_to_env(text: &str) -> Option<HashMap<String, String>> {
+    let mut map = HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let k = k.trim();
+            if !k.is_empty() {
+                map.insert(k.to_string(), v.to_string());
+            }
+        }
+    }
+    if map.is_empty() { None } else { Some(map) }
+}
+
+fn hsv_from_hex(hex: &str, fallback: &str) -> Hsv {
+    Hsv::from_hex(hex)
+        .or_else(|| Hsv::from_hex(fallback))
+        .unwrap_or_else(|| Hsv::from_hex("#cccccc").expect("fallback hex"))
+}
+
+fn recorder_from_hotkey(spec: &str) -> ShortcutRecorderState {
+    let accel = hotkeys::electron_to_accel(spec);
+    ShortcutRecorderState::new(accel.parse::<Shortcut>().ok())
+}
+
+pub fn theme_presets() -> &'static [(
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+)] {
+    &[
+        (
+            "involvex",
+            "involvex dark",
+            "#1e1e1e",
+            "#cccccc",
+            "'Cascadia Code', Consolas, monospace",
+        ),
+        (
+            "vscode-dark-plus",
+            "VS Code Dark+",
+            "#1e1e1e",
+            "#d4d4d4",
+            "'Cascadia Code', Consolas, monospace",
+        ),
+        (
+            "one-dark",
+            "One Dark",
+            "#282c34",
+            "#abb2bf",
+            "'Fira Code', 'Cascadia Code', Consolas, monospace",
+        ),
+        (
+            "dracula",
+            "Dracula",
+            "#282a36",
+            "#f8f8f2",
+            "'Cascadia Code', Consolas, monospace",
+        ),
+        (
+            "solarized-dark",
+            "Solarized Dark",
+            "#002b36",
+            "#839496",
+            "'Cascadia Code', Consolas, monospace",
+        ),
+        (
+            "high-contrast",
+            "High Contrast",
+            "#000000",
+            "#ffffff",
+            "'Cascadia Code', Consolas, monospace",
+        ),
+    ]
+}
+
+pub fn term_profiles_from_settings(settings: &AppSettings) -> Vec<term::ShellProfile> {
+    settings
+        .terminal
+        .profiles
+        .iter()
+        .map(|p| term::ShellProfile {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            kind: match p.kind.as_str() {
+                "pwsh" => ProfileKind::Pwsh,
+                "powershell" => ProfileKind::Powershell,
+                "cmd" => ProfileKind::Cmd,
+                "wsl" => ProfileKind::Wsl,
+                _ => ProfileKind::Custom,
+            },
+            command: p.command.clone(),
+            args: p.args.clone().unwrap_or_default(),
+            env: p
+                .env
+                .as_ref()
+                .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default(),
+        })
+        .collect()
+}
+
+pub fn list_plugin_candidates() -> Vec<String> {
+    let dir = session::config_dir().join("plugins");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir()
+            && path.join("index.mjs").is_file()
+            && let Some(name) = path.file_name().and_then(|s| s.to_str())
+        {
+            names.push(name.to_string());
+        }
+    }
+    names.sort();
+    names
+}
+
 pub struct State {
     #[allow(clippy::arc_with_non_send_sync)]
     pub hub: Arc<TermHub>,
@@ -136,14 +482,34 @@ pub struct State {
     pub status_latest: Latest<StatusSnap>,
     pub settings_open: bool,
     pub settings_section: SettingsSection,
+    pub settings_rejected: Vec<String>,
+    pub settings_note: String,
     pub edit_bg: TextEdit,
     pub edit_fg: TextEdit,
     pub edit_font_family: TextEdit,
     pub edit_font_fallback: TextEdit,
     pub edit_font_size: TextEdit,
+    pub edit_cursor_color: TextEdit,
     pub edit_scrollback: TextEdit,
     pub edit_start_dir: TextEdit,
+    pub edit_completion_sound: TextEdit,
     pub snippet_edits: Vec<SnippetEdit>,
+    pub profile_edits: Vec<ProfileEdit>,
+    pub quick_edits: Vec<QuickEdit>,
+    pub project_edits: Vec<ProjectEdit>,
+    pub agent_edits: Vec<AgentEdit>,
+    pub font_size_field: NumberFieldState,
+    pub scrollback_field: NumberFieldState,
+    pub refresh_field: NumberFieldState,
+    pub window_w_field: NumberFieldState,
+    pub window_h_field: NumberFieldState,
+    pub quake_h_field: NumberFieldState,
+    pub bg_hsv: Hsv,
+    pub fg_hsv: Hsv,
+    pub cursor_hsv: Hsv,
+    pub select_states: HashMap<String, SelectState>,
+    pub hotkey_recorders: HashMap<String, ShortcutRecorderState>,
+    pub quake_recorder: ShortcutRecorderState,
     pub palette_open: bool,
     pub palette_query: TextEdit,
     pub palette_index: usize,
@@ -188,7 +554,10 @@ impl Default for State {
     fn default() -> Self {
         let loaded = load_settings(&settings_path());
         let session = load_session(&session_path());
-        let tabs = if loaded.settings.tabs.restore_session && !session.tabs.is_empty() {
+        let want_session = loaded.settings.startup.mode != "new"
+            && loaded.settings.tabs.restore_session
+            && !session.tabs.is_empty();
+        let tabs = if want_session {
             session.tabs
         } else {
             SessionState::default().tabs
@@ -208,16 +577,59 @@ impl Default for State {
             edit_font_family: TextEdit::new(settings.theme.font_family.clone()),
             edit_font_fallback: TextEdit::new(settings.theme.font_fallback.clone()),
             edit_font_size: TextEdit::new(format!("{}", settings.theme.font_size as i32)),
+            edit_cursor_color: TextEdit::new(settings.terminal.cursor_color.clone()),
             edit_scrollback: TextEdit::new(format!("{}", settings.terminal.scrollback)),
             edit_start_dir: TextEdit::new(settings.terminal.start_dir.clone()),
+            edit_completion_sound: TextEdit::new(settings.terminal.completion_sound.clone()),
             snippet_edits: settings
                 .terminal
                 .snippets
                 .iter()
                 .map(SnippetEdit::from_snippet)
                 .collect(),
+            profile_edits: settings
+                .terminal
+                .profiles
+                .iter()
+                .map(ProfileEdit::from_profile)
+                .collect(),
+            quick_edits: settings
+                .terminal
+                .quick_commands
+                .iter()
+                .map(QuickEdit::from_quick)
+                .collect(),
+            project_edits: settings
+                .terminal
+                .project_profiles
+                .iter()
+                .map(ProjectEdit::from_rule)
+                .collect(),
+            agent_edits: settings
+                .agent
+                .tools
+                .iter()
+                .map(AgentEdit::from_tool)
+                .collect(),
+            font_size_field: NumberFieldState::new(Some(f64::from(settings.theme.font_size))),
+            scrollback_field: NumberFieldState::new(Some(f64::from(settings.terminal.scrollback))),
+            refresh_field: NumberFieldState::new(Some(settings.footer.refresh_ms as f64)),
+            window_w_field: NumberFieldState::new(Some(f64::from(settings.window.width))),
+            window_h_field: NumberFieldState::new(Some(f64::from(settings.window.height))),
+            quake_h_field: NumberFieldState::new(Some(f64::from(settings.quake.height_percent))),
+            bg_hsv: hsv_from_hex(&settings.theme.bg, "#1e1e1e"),
+            fg_hsv: hsv_from_hex(&settings.theme.fg, "#cccccc"),
+            cursor_hsv: hsv_from_hex(&settings.terminal.cursor_color, "#06D700"),
+            select_states: HashMap::new(),
+            hotkey_recorders: settings
+                .hotkeys
+                .iter()
+                .map(|(k, v)| (k.clone(), recorder_from_hotkey(v)))
+                .collect(),
+            quake_recorder: recorder_from_hotkey(&settings.quake.hotkey),
             settings,
             settings_raw: loaded.raw,
+            settings_rejected: loaded.rejected,
             tabs,
             active_tab: 0,
             focused_pane: focused,
@@ -227,6 +639,7 @@ impl Default for State {
             status_latest: Latest::default().debounce(Duration::from_millis(200)),
             settings_open: false,
             settings_section: SettingsSection::Appearance,
+            settings_note: String::new(),
             palette_open: false,
             palette_query: TextEdit::new(""),
             palette_index: 0,
@@ -264,31 +677,39 @@ impl State {
         self.hub.set_scrollback(self.settings.terminal.scrollback);
         self.hub
             .set_theme_colors(crate::ui::grid::theme_colors(self));
+        self.apply_hub_profiles();
         let start = if self.settings.terminal.start_dir.trim().is_empty() {
             None
         } else {
-            Some(self.settings.terminal.start_dir.as_str())
+            Some(self.settings.terminal.start_dir.clone())
         };
-        let profile = if self.settings.terminal.default_profile_id.is_empty() {
-            None
-        } else {
-            Some(self.settings.terminal.default_profile_id.as_str())
+        let startup_profile = {
+            let id = self.settings.startup.profile_id.trim();
+            if id.is_empty() {
+                None
+            } else {
+                Some(id.to_string())
+            }
         };
-        for tab in &self.tabs {
-            for leaf in session::collect_leaves(&tab.root) {
-                if let PaneNode::Leaf {
+        let leaves: Vec<(String, Option<String>, Option<String>)> = self
+            .tabs
+            .iter()
+            .flat_map(|tab| session::collect_leaves(&tab.root))
+            .filter_map(|leaf| match leaf {
+                PaneNode::Leaf {
                     pane_id,
                     cwd,
                     profile_id,
                     ..
-                } = leaf
-                {
-                    let cwd = cwd.as_deref().or(start);
-                    let prof = profile_id.as_deref().or(profile);
-                    if self.hub.get(pane_id).is_none() {
-                        let _ = self.hub.spawn(pane_id.clone(), cwd, 80, 24, prof);
-                    }
-                }
+                } => Some((pane_id.clone(), cwd.clone(), profile_id.clone())),
+                _ => None,
+            })
+            .collect();
+        for (pane_id, cwd, profile_id) in leaves {
+            let cwd = cwd.or_else(|| start.clone());
+            let explicit = profile_id.or_else(|| startup_profile.clone());
+            if self.hub.get(&pane_id).is_none() {
+                self.spawn_pane(&pane_id, cwd.as_deref(), explicit.as_deref());
             }
         }
         if let Some(id) = self.focused_pane_id()
@@ -298,6 +719,78 @@ impl State {
         }
         self.apply_pane_sizes();
         self.request_status_refresh(true);
+    }
+
+    pub fn apply_hub_profiles(&self) {
+        let profiles = term_profiles_from_settings(&self.settings);
+        let default_id = if self.settings.terminal.default_profile_id.trim().is_empty() {
+            term::default_profile_id(&profiles)
+        } else {
+            self.settings.terminal.default_profile_id.clone()
+        };
+        self.hub.set_profiles(profiles, default_id);
+    }
+
+    pub fn spawn_profile_id(&self, cwd: Option<&str>, explicit: Option<&str>) -> Option<String> {
+        if let Some(id) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(id.to_string());
+        }
+        if let Some(cwd) = cwd
+            && let Some(id) =
+                session::profile_for_cwd(cwd, &self.settings.terminal.project_profiles)
+            && self.settings.terminal.profiles.iter().any(|p| p.id == id)
+        {
+            return Some(id);
+        }
+        let def = self.settings.terminal.default_profile_id.trim();
+        if def.is_empty() {
+            None
+        } else {
+            Some(def.to_string())
+        }
+    }
+
+    pub fn spawn_pane(&mut self, id: &str, cwd: Option<&str>, profile_id: Option<&str>) {
+        self.apply_hub_profiles();
+        let resolved_cwd = cwd
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                let start = self.settings.terminal.start_dir.trim();
+                if start.is_empty() {
+                    None
+                } else {
+                    Some(start.to_string())
+                }
+            });
+        let cwd_for_env = resolved_cwd.clone().unwrap_or_else(|| {
+            std::env::var("USERPROFILE")
+                .or_else(|_| std::env::var("HOME"))
+                .unwrap_or_else(|_| ".".into())
+        });
+        let git =
+            if self.settings.agent.env_hooks.enabled && self.settings.agent.env_hooks.include_git {
+                Some(session::get_git_status(&cwd_for_env, true))
+            } else {
+                None
+            };
+        let env = session::build_env_hooks(
+            &self.settings.agent.env_hooks,
+            id,
+            &cwd_for_env,
+            env!("CARGO_PKG_VERSION"),
+            git.as_ref(),
+        );
+        self.hub.set_spawn_env(env);
+        let profile = self.spawn_profile_id(resolved_cwd.as_deref(), profile_id);
+        let _ = self.hub.spawn(
+            id.to_string(),
+            resolved_cwd.as_deref(),
+            80,
+            24,
+            profile.as_deref(),
+        );
     }
 
     pub fn apply_pane_sizes(&mut self) {
@@ -562,8 +1055,10 @@ impl State {
         self.edit_font_family = TextEdit::new(self.settings.theme.font_family.clone());
         self.edit_font_fallback = TextEdit::new(self.settings.theme.font_fallback.clone());
         self.edit_font_size = TextEdit::new(format!("{}", self.settings.theme.font_size as i32));
+        self.edit_cursor_color = TextEdit::new(self.settings.terminal.cursor_color.clone());
         self.edit_scrollback = TextEdit::new(format!("{}", self.settings.terminal.scrollback));
         self.edit_start_dir = TextEdit::new(self.settings.terminal.start_dir.clone());
+        self.edit_completion_sound = TextEdit::new(self.settings.terminal.completion_sound.clone());
         self.snippet_edits = self
             .settings
             .terminal
@@ -571,6 +1066,53 @@ impl State {
             .iter()
             .map(SnippetEdit::from_snippet)
             .collect();
+        self.profile_edits = self
+            .settings
+            .terminal
+            .profiles
+            .iter()
+            .map(ProfileEdit::from_profile)
+            .collect();
+        self.quick_edits = self
+            .settings
+            .terminal
+            .quick_commands
+            .iter()
+            .map(QuickEdit::from_quick)
+            .collect();
+        self.project_edits = self
+            .settings
+            .terminal
+            .project_profiles
+            .iter()
+            .map(ProjectEdit::from_rule)
+            .collect();
+        self.agent_edits = self
+            .settings
+            .agent
+            .tools
+            .iter()
+            .map(AgentEdit::from_tool)
+            .collect();
+        self.font_size_field =
+            NumberFieldState::new(Some(f64::from(self.settings.theme.font_size)));
+        self.scrollback_field =
+            NumberFieldState::new(Some(f64::from(self.settings.terminal.scrollback)));
+        self.refresh_field = NumberFieldState::new(Some(self.settings.footer.refresh_ms as f64));
+        self.window_w_field = NumberFieldState::new(Some(f64::from(self.settings.window.width)));
+        self.window_h_field = NumberFieldState::new(Some(f64::from(self.settings.window.height)));
+        self.quake_h_field =
+            NumberFieldState::new(Some(f64::from(self.settings.quake.height_percent)));
+        self.bg_hsv = hsv_from_hex(&self.settings.theme.bg, "#1e1e1e");
+        self.fg_hsv = hsv_from_hex(&self.settings.theme.fg, "#cccccc");
+        self.cursor_hsv = hsv_from_hex(&self.settings.terminal.cursor_color, "#06D700");
+        self.hotkey_recorders = self
+            .settings
+            .hotkeys
+            .iter()
+            .map(|(k, v)| (k.clone(), recorder_from_hotkey(v)))
+            .collect();
+        self.quake_recorder = recorder_from_hotkey(&self.settings.quake.hotkey);
     }
 
     pub fn add_snippet(&mut self) {
@@ -638,8 +1180,17 @@ impl State {
         }
         self.settings.terminal.start_dir = self.edit_start_dir.text.trim().to_string();
         self.apply_snippet_edits();
+        self.apply_profile_edits();
+        self.apply_quick_edits();
+        self.apply_project_edits();
+        self.apply_agent_edits();
+        self.settings.terminal.cursor_color = self.edit_cursor_color.text.trim().to_string();
+        self.settings.terminal.start_dir = self.edit_start_dir.text.trim().to_string();
+        self.settings.terminal.completion_sound =
+            self.edit_completion_sound.text.trim().to_string();
         self.hub
             .set_theme_colors(crate::ui::grid::theme_colors(self));
+        self.apply_hub_profiles();
         self.persist_settings();
     }
 
@@ -666,12 +1217,29 @@ impl State {
             self.settings.theme.font_fallback = fallback.to_string();
             changed = true;
         }
-        if let Ok(size) = self.edit_font_size.text.trim().parse::<f32>() {
-            let size = size.clamp(8.0, 32.0);
-            if (self.settings.theme.font_size - size).abs() > f32::EPSILON {
-                self.settings.theme.font_size = size;
-                changed = true;
-            }
+        let live_size = self
+            .font_size_field
+            .value()
+            .map(|v| (v as f32).clamp(8.0, 32.0))
+            .or_else(|| {
+                self.edit_font_size
+                    .text
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .map(|size| size.clamp(8.0, 32.0))
+            });
+        if let Some(size) = live_size
+            && (self.settings.theme.font_size - size).abs() > f32::EPSILON
+        {
+            self.settings.theme.font_size = size;
+            self.edit_font_size = TextEdit::new(format!("{}", size as i32));
+            changed = true;
+        }
+        let cursor = self.edit_cursor_color.text.trim();
+        if term::parse_hex_rgb(cursor).is_some() && self.settings.terminal.cursor_color != cursor {
+            self.settings.terminal.cursor_color = cursor.to_string();
+            changed = true;
         }
         if changed {
             self.hub
@@ -679,6 +1247,183 @@ impl State {
             self.persist_settings();
         }
         changed
+    }
+
+    pub fn apply_settings_live(&mut self) -> bool {
+        let mut changed = self.apply_theme_live();
+        let start = self.edit_start_dir.text.trim().to_string();
+        if self.settings.terminal.start_dir != start {
+            self.settings.terminal.start_dir = start;
+            changed = true;
+        }
+        let sound = self.edit_completion_sound.text.trim().to_string();
+        if self.settings.terminal.completion_sound != sound {
+            self.settings.terminal.completion_sound = sound;
+            changed = true;
+        }
+        let live_scrollback = self
+            .scrollback_field
+            .value()
+            .map(|v| (v as u32).clamp(100, 100_000))
+            .or_else(|| {
+                self.edit_scrollback
+                    .text
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+                    .map(|lines| lines.clamp(100, 100_000))
+            });
+        if let Some(lines) = live_scrollback
+            && self.settings.terminal.scrollback != lines
+        {
+            self.settings.terminal.scrollback = lines;
+            self.hub.set_scrollback(lines);
+            self.edit_scrollback = TextEdit::new(format!("{lines}"));
+            changed = true;
+        }
+        let snippets: Vec<_> = self
+            .snippet_edits
+            .iter()
+            .map(SnippetEdit::to_snippet)
+            .collect();
+        if snippets != self.settings.terminal.snippets {
+            self.settings.terminal.snippets = snippets;
+            changed = true;
+        }
+        let profiles: Vec<_> = self
+            .profile_edits
+            .iter()
+            .map(ProfileEdit::to_profile)
+            .collect();
+        if profiles != self.settings.terminal.profiles {
+            self.settings.terminal.profiles = profiles;
+            self.apply_hub_profiles();
+            changed = true;
+        }
+        let quick: Vec<_> = self.quick_edits.iter().map(QuickEdit::to_quick).collect();
+        if quick != self.settings.terminal.quick_commands {
+            self.settings.terminal.quick_commands = quick;
+            changed = true;
+        }
+        let projects: Vec<_> = self
+            .project_edits
+            .iter()
+            .map(|e| session::ProjectProfileRule {
+                path: e.path.text.trim().to_string(),
+                profile_id: e.profile_id.clone(),
+            })
+            .collect();
+        if projects != self.settings.terminal.project_profiles {
+            self.settings.terminal.project_profiles = projects;
+            changed = true;
+        }
+        let tools: Vec<_> = self.agent_edits.iter().map(AgentEdit::to_tool).collect();
+        if tools != self.settings.agent.tools {
+            self.settings.agent.tools = tools;
+            changed = true;
+        }
+        if changed {
+            self.persist_settings();
+        }
+        changed
+    }
+
+    fn apply_profile_edits(&mut self) {
+        self.settings.terminal.profiles = self
+            .profile_edits
+            .iter()
+            .map(ProfileEdit::to_profile)
+            .collect();
+    }
+
+    fn apply_quick_edits(&mut self) {
+        self.settings.terminal.quick_commands =
+            self.quick_edits.iter().map(QuickEdit::to_quick).collect();
+    }
+
+    fn apply_project_edits(&mut self) {
+        self.settings.terminal.project_profiles = self
+            .project_edits
+            .iter()
+            .map(|e| session::ProjectProfileRule {
+                path: e.path.text.trim().to_string(),
+                profile_id: e.profile_id.clone(),
+            })
+            .collect();
+    }
+
+    fn apply_agent_edits(&mut self) {
+        self.settings.agent.tools = self.agent_edits.iter().map(AgentEdit::to_tool).collect();
+    }
+
+    pub fn persist_live(&mut self) {
+        self.persist_settings();
+    }
+
+    pub fn select_state(&mut self, key: &str) -> &mut SelectState {
+        self.select_states.entry(key.to_string()).or_default()
+    }
+
+    pub fn apply_theme_preset(&mut self, id: &str) {
+        let Some((_, _, bg, fg, font)) = theme_presets().iter().find(|p| p.0 == id) else {
+            return;
+        };
+        self.settings.theme.bg = (*bg).into();
+        self.settings.theme.fg = (*fg).into();
+        self.settings.theme.font_family = (*font).into();
+        self.sync_settings_edits();
+        self.hub
+            .set_theme_colors(crate::ui::grid::theme_colors(self));
+        self.persist_settings();
+    }
+
+    pub fn current_theme_preset(&self) -> String {
+        theme_presets()
+            .iter()
+            .find(|p| {
+                p.2 == self.settings.theme.bg
+                    && p.3 == self.settings.theme.fg
+                    && p.4 == self.settings.theme.font_family
+            })
+            .map(|p| p.0.to_string())
+            .unwrap_or_default()
+    }
+
+    pub fn set_theme_bg(&mut self, hex: String) {
+        self.settings.theme.bg = hex.clone();
+        self.edit_bg = TextEdit::new(hex.clone());
+        self.bg_hsv = hsv_from_hex(&hex, "#1e1e1e");
+        self.hub
+            .set_theme_colors(crate::ui::grid::theme_colors(self));
+        self.persist_settings();
+    }
+
+    pub fn set_theme_fg(&mut self, hex: String) {
+        self.settings.theme.fg = hex.clone();
+        self.edit_fg = TextEdit::new(hex.clone());
+        self.fg_hsv = hsv_from_hex(&hex, "#cccccc");
+        self.hub
+            .set_theme_colors(crate::ui::grid::theme_colors(self));
+        self.persist_settings();
+    }
+
+    pub fn set_cursor_color(&mut self, hex: String) {
+        self.settings.terminal.cursor_color = hex.clone();
+        self.edit_cursor_color = TextEdit::new(hex.clone());
+        self.cursor_hsv = hsv_from_hex(&hex, "#06D700");
+        self.persist_settings();
+    }
+
+    pub fn reload_settings_from_disk(&mut self) {
+        let loaded = load_settings(&settings_path());
+        self.settings = loaded.settings;
+        self.settings_raw = loaded.raw;
+        self.settings_rejected = loaded.rejected;
+        self.sync_settings_edits();
+        self.hub
+            .set_theme_colors(crate::ui::grid::theme_colors(self));
+        self.hub.set_scrollback(self.settings.terminal.scrollback);
+        self.apply_hub_profiles();
     }
 
     pub fn new_tab(&mut self) {
@@ -705,9 +1450,8 @@ impl State {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let _ = self
-            .hub
-            .spawn(id.clone(), cwd_owned.as_deref(), 80, 24, None);
+        let profile = self.spawn_profile_id(cwd_owned.as_deref(), None);
+        self.spawn_pane(&id, cwd_owned.as_deref(), profile.as_deref());
         self.tabs.push(TabState {
             title: "Shell".into(),
             custom_title: None,
@@ -716,7 +1460,7 @@ impl State {
             root: PaneNode::Leaf {
                 pane_id: id.clone(),
                 cwd: cwd_owned,
-                profile_id: None,
+                profile_id: profile,
             },
         });
         self.active_tab = self.tabs.len() - 1;
@@ -815,11 +1559,12 @@ impl State {
         };
         let new_id = new_pane_id();
         let cwd = self.hub.get(&focus).map(|p| p.cwd().display().to_string());
-        let _ = self.hub.spawn(new_id.clone(), cwd.as_deref(), 80, 24, None);
+        let profile = self.spawn_profile_id(cwd.as_deref(), None);
+        self.spawn_pane(&new_id, cwd.as_deref(), profile.as_deref());
         let new_leaf = PaneNode::Leaf {
             pane_id: new_id.clone(),
             cwd,
-            profile_id: None,
+            profile_id: profile,
         };
         let Some(tab) = self.tabs.get_mut(self.active_tab) else {
             return;
@@ -849,7 +1594,32 @@ impl State {
         }
     }
 
+    pub fn active_agent_tool(&self) -> Option<&session::AgentTool> {
+        self.settings
+            .agent
+            .tools
+            .iter()
+            .find(|t| t.id == self.settings.agent.active_id)
+            .or_else(|| self.settings.agent.tools.first())
+    }
+
+    pub fn active_agent_label(&self) -> String {
+        self.active_agent_tool()
+            .map(|t| {
+                if t.label.trim().is_empty() {
+                    "OC".into()
+                } else {
+                    t.label.clone()
+                }
+            })
+            .unwrap_or_else(|| "OC".into())
+    }
+
     pub fn launch_opencode(&mut self, session_id: Option<&str>) {
+        self.launch_agent(session_id);
+    }
+
+    pub fn launch_agent(&mut self, session_id: Option<&str>) {
         let Some(id) = self.focused_pane_id() else {
             return;
         };
@@ -857,8 +1627,79 @@ impl State {
             return;
         };
         let _ = handle.write(session::interrupt_bytes());
-        let cmd = session::launch_command(session_id);
+        let tool = self.active_agent_tool().cloned();
+        let cmd = match (tool.as_ref(), session_id) {
+            (Some(tool), Some(sid)) if tool.session_provider == "opencode" && !sid.is_empty() => {
+                format!("opencode -s {sid}\r")
+            }
+            (Some(tool), Some(_)) => {
+                let cont = tool
+                    .continue_command
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(tool.command.as_str());
+                format!("{cont}\r")
+            }
+            (Some(tool), None) => format!("{}\r", tool.command.trim()),
+            (None, sid) => session::launch_command(sid),
+        };
         let _ = handle.write(cmd.as_bytes());
+    }
+
+    pub fn cycle_tab(&mut self, dir: i32) {
+        if self.tabs.len() <= 1 {
+            return;
+        }
+        let n = self.tabs.len() as i32;
+        let next = (self.active_tab as i32 + dir).rem_euclid(n) as usize;
+        self.select_tab(next);
+    }
+
+    pub fn duplicate_tab(&mut self) {
+        let cwd = self
+            .focused_pane_id()
+            .and_then(|id| self.hub.get(&id))
+            .map(|p| p.cwd().display().to_string());
+        self.new_tab_in(cwd.as_deref());
+    }
+
+    pub fn zoom_font(&mut self, delta: f32) {
+        self.settings.theme.font_size = (self.settings.theme.font_size + delta).clamp(8.0, 32.0);
+        self.edit_font_size = TextEdit::new(format!("{}", self.settings.theme.font_size as i32));
+        self.font_size_field =
+            NumberFieldState::new(Some(f64::from(self.settings.theme.font_size)));
+        self.persist_settings();
+    }
+
+    pub fn zoom_reset(&mut self) {
+        self.settings.theme.font_size = 14.0;
+        self.edit_font_size = TextEdit::new("14");
+        self.font_size_field = NumberFieldState::new(Some(14.0));
+        self.persist_settings();
+    }
+
+    pub fn clear_focused_buffer(&mut self) {
+        if let Some(id) = self.focused_pane_id()
+            && let Some(handle) = self.hub.get(&id)
+        {
+            handle.clear_buffer();
+        }
+    }
+
+    pub fn run_quick_command(&mut self, index: usize) {
+        let Some(qc) = self.settings.terminal.quick_commands.get(index).cloned() else {
+            return;
+        };
+        if qc.command.trim().is_empty() {
+            return;
+        }
+        session::record_recent_command(&mut self.shell_memory, &qc.command);
+        self.persist_shell_memory();
+        let mut bytes = qc.command.into_bytes();
+        if qc.send_enter {
+            bytes.push(b'\r');
+        }
+        self.write_focused(&bytes);
     }
 
     pub fn persist_session(&self) {
@@ -884,12 +1725,19 @@ impl State {
         }
         let show_git = self.settings.footer.show_git;
         let show_oc = self.settings.footer.show_opencode || self.settings.agent.show_pane_labels;
-        let key = format!("{cwd}|{show_git}|{show_oc}");
+        let show_sys = self.settings.footer.show_sys;
+        let key = format!("{cwd}|{show_git}|{show_oc}|{show_sys}");
         let work = move || {
             let mut snap = StatusSnap {
                 cwd: cwd.clone(),
                 ..Default::default()
             };
+            if show_sys {
+                let sys = session::sample_sys();
+                snap.cpu_percent = sys.cpu_percent;
+                snap.mem_used_gb = sys.mem_used_gb;
+                snap.mem_total_gb = sys.mem_total_gb;
+            }
             if show_git {
                 let st = session::get_git_status(&cwd, false);
                 if st.repo_root.is_some() {
@@ -947,7 +1795,7 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     if s.settings_open {
-        if s.apply_theme_live() {
+        if s.apply_settings_live() {
             changed = true;
         }
         tx.wake_after(Duration::from_millis(50));
@@ -1011,10 +1859,13 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
 }
 
 pub fn desktop_spec() -> AppSpec<State> {
+    let loaded = load_settings(&settings_path());
+    let w = loaded.settings.window.width.clamp(640.0, 4000.0);
+    let h = loaded.settings.window.height.clamp(400.0, 3000.0);
     AppSpec {
         setup: Some(setup_state),
         poll: Some(poll_state),
-        ..AppSpec::new(TITLE, (1100.0, 720.0), State::default, view::view)
+        ..AppSpec::new(TITLE, (w, h), State::default, view::view)
     }
 }
 
@@ -1118,6 +1969,11 @@ mod tests {
         assert!(rt.find("copy-on-select").is_some());
         assert!(rt.find("cursor-blink").is_some());
         assert!(rt.find("confirm-close").is_some());
+        assert!(rt.find("settings-nav-terminal").is_some());
+        assert!(rt.find("settings-nav-hotkeys").is_some());
+        assert!(rt.find("settings-nav-window").is_some());
+        assert!(rt.find("settings-nav-plugins").is_some());
+        assert!(rt.find("settings-nav-sync").is_some());
         assert!(
             crate::ui::palette::catalog(&rt.state)
                 .iter()

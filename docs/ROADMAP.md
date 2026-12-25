@@ -32,6 +32,8 @@ Harte Regel: Ctrl+L, Ctrl+G, Ctrl+P und Tab gehören der Shell (PSReadLine).
 
 ## Later
 
-Phasen 2–7 (Shell-Integration, Theme/Settings-UI, Panes/Workspaces, Agent-Awareness, Windows-Integration, Release) erst nach Phase 0/1.
+Settings-Schema und die acht Original-Tabs sind verdrahtet (Live-Apply, Profile, Hotkeys, Agent-Env). Tray, Quake, Gist, Plugin-Loader, Updater und Explorer bleiben Later.
+
+Phasen 2–7 (Shell-Integration, Panes/Workspaces, Agent-Awareness, Windows-Integration, Release) erst nach Phase 0/1.
 
 Siehe auch die MVP-Liste in [`../ROADMAP.md`](../ROADMAP.md).

@@ -2,7 +2,6 @@
 
 use rune::{Cx, El, Key, KeyEvent, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, Dialog};
-use session::SplitDir;
 
 use crate::State;
 use crate::ui::{find, footer, grid, palette, settings, tabs};
@@ -127,61 +126,5 @@ fn global_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if find::find_keys(s, ev, tx) {
         return true;
     }
-    // Ctrl+Shift+P command palette
-    if matches!(ev.key, Key::Command('p')) && ev.mods.cmd && ev.mods.shift && !ev.mods.alt {
-        s.open_palette();
-        return true;
-    }
-    // Ctrl+Shift+F find in terminal
-    if matches!(ev.key, Key::Command('f')) && ev.mods.cmd && ev.mods.shift && !ev.mods.alt {
-        s.open_find();
-        return true;
-    }
-    // Ctrl+, open settings
-    if ev.mods.cmd
-        && !ev.mods.shift
-        && !ev.mods.alt
-        && (matches!(&ev.key, Key::Text(t) if t == ",") || matches!(ev.key, Key::Command(',')))
-    {
-        s.open_settings();
-        return true;
-    }
-    // Ctrl+Shift+T new tab
-    if matches!(ev.key, Key::Command('t')) && ev.mods.cmd && ev.mods.shift {
-        s.ensure_shells();
-        s.new_tab();
-        return true;
-    }
-    // Ctrl+Shift+W close tab
-    if matches!(ev.key, Key::Command('w')) && ev.mods.cmd && ev.mods.shift {
-        s.ensure_shells();
-        s.close_tab(s.active_tab);
-        return true;
-    }
-    // Ctrl+Shift+O OpenCode
-    if matches!(ev.key, Key::Command('o')) && ev.mods.cmd && ev.mods.shift {
-        s.ensure_shells();
-        s.launch_opencode(None);
-        return true;
-    }
-    // Shift+Alt+D horizontal split / Shift+Alt+V vertical
-    if ev.mods.shift && ev.mods.alt {
-        s.ensure_shells();
-        match &ev.key {
-            Key::Text(t) if t.eq_ignore_ascii_case("d") => {
-                s.split_focused(SplitDir::Horizontal);
-                return true;
-            }
-            Key::Text(t) if t.eq_ignore_ascii_case("v") => {
-                s.split_focused(SplitDir::Vertical);
-                return true;
-            }
-            Key::Text(t) if t.eq_ignore_ascii_case("c") => {
-                s.close_focused_pane();
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
+    crate::hotkeys::dispatch(s, ev)
 }

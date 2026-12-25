@@ -1,8 +1,9 @@
 //! Git status via spawning `git` (matches simple-git behaviour / credentials).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
+
+use crate::process::command;
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -53,11 +54,7 @@ pub fn find_repo_root(start: &Path) -> Option<PathBuf> {
 }
 
 fn run_git(cwd: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .ok()?;
+    let out = command("git").args(args).current_dir(cwd).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -252,7 +249,7 @@ pub fn list_local_branches(cwd: &str, limit: usize) -> Vec<String> {
 
 pub fn git_action(cwd: &str, args: &[&str]) -> Result<(), String> {
     let root = find_repo_root(Path::new(cwd)).ok_or_else(|| "not a git repo".to_string())?;
-    let out = Command::new("git")
+    let out = command("git")
         .args(args)
         .current_dir(&root)
         .output()

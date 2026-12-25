@@ -15,9 +15,9 @@
 ## Layout
 
 - `crates/app` — OpenCode kit chrome (`view.rs` + `ui/` are hot-patchable)
-- `crates/desktop` — thin `rune::run` binary
+- `crates/desktop` — thin `rune::run` binary (Windows GUI subsystem; `resources/icon.ico` + `icon.png`)
 - `crates/term` — portable-pty + alacritty_terminal VTE, OSC cwd sniff
-- `crates/session` — pane tree, settings.json, git spawn, OpenCode poll/CLI argv
+- `crates/session` — pane tree, full settings.json schema, git spawn, OpenCode poll/CLI argv, env hooks, CPU/mem sample
 - `.agents/skills` — rune-ui / rune-cli / rune-kit
 
 ## Conventions
@@ -26,7 +26,7 @@
 - Prefer `rune_theme_opencode::kit` semantic colors for chrome; terminal grid default cells follow `settings.theme.fg` / `bg` (repo defaults `#1e1e1e` / `#cccccc`).
 - Pad with `Cx::safe_area()` and `Cx::keyboard_inset()`.
 - Never `pty.write` shell init into a live session — inject OSC hooks via spawn args.
-- Settings live at `~/.involvex-term/settings.json` (unknown keys preserved on write). `schemaVersion` / session `version` 1; missing versions migrate on load.
+- Settings live at `~/.involvex-term/settings.json` (unknown keys preserved on write). Full original Electron schema plus Rune extras (`schemaVersion`, ligatures, copyOnSelect, cursorBlink, cursorColor). `schemaVersion` / session `version` 1; missing versions migrate on load. Settings is live-apply (no Save) across eight tabs.
 
 ## Gotchas
 
@@ -35,13 +35,14 @@
 - Prefer shared `CARGO_TARGET_DIR`; avoid `[build] target-dir` in `.cargo/config.toml`.
 - Pane budgets: 10 tabs / 20 panes / 6 per tab / hard cap 24 live PTYs.
 - Adding fields on `State` restarts under `rune dev`; keep grid data behind `Arc` handles.
-- Resting windows only poll when `Tx::wake_after` is armed. Cursor blink must schedule the next wake from `poll_state`, or the caret freezes until the next key/PTY/footer event. While Settings is open, poll also live-applies Appearance and arms a 50ms wake.
+- Resting windows only poll when `Tx::wake_after` is armed. Cursor blink must schedule the next wake from `poll_state`, or the caret freezes until the next key/PTY/footer event. While Settings is open, poll also live-applies edits and arms a 50ms wake.
 - Clear buffer from the pane menu sends `ESC[2J ESC[3J ESC[H` into the VTE. Do not send Ctrl+L; that chord belongs to the shell.
-- The desktop binary is `target/debug/involvex-term` (`cargo run -p desktop`). On Linux the GUI needs `libxkbcommon-x11-0`.
+- The desktop binary is `target/debug/involvex-term` (`cargo run -p desktop`). On Windows it is a GUI-subsystem exe (`windows_subsystem = "windows"`); helper `git` / `where.exe` / `opencode` use `CREATE_NO_WINDOW`. Rune does not load the exe icon for the live window — call `rune::set_app_icon` with `resources/icon.png` before `rune::run`. On Linux the GUI needs `libxkbcommon-x11-0`.
+- Chrome hotkeys come from `settings.hotkeys`. Ctrl+L / Ctrl+G / Ctrl+P and unmodified Tab stay with the shell even if remapped.
 
 ## Current work
 
-- Phase 0 and Phase 1 feel-gap code (theme cells, PSReadLine keys, clipboard, pane menu, Settings live-apply) are in the tree; the 8-point feel-gate is still open (`docs/AUDIT-phase1.md`) pending a Windows GUI retest. Existing chrome: Settings (`⚙` / Ctrl+,); command palette (`⌘P` / Ctrl+Shift+P); find (`⌘F` / Ctrl+Shift+F); snippet editor. Ctrl+L / Ctrl+G / Ctrl+P / Tab stay with the shell. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
+- Phase 0 and Phase 1 feel-gap code are in the tree; the 8-point feel-gate is still open (`docs/AUDIT-phase1.md`) pending a Windows GUI retest. Launch/icon/Settings parity is in: GUI exe, original chevron icon, eight Settings tabs, profiles/startup/hotkeys/agent env, footer CPU/mem, underline cursor, quick commands. Tray, quake, plugins loader, Gist sync, updater, and Explorer stay Later (persisted only). See `ROADMAP.md`. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
 
 ## Learned preferences
 
@@ -54,3 +55,5 @@
 - VTE is `alacritty_terminal` 0.25; PTY is `portable-pty` 0.9 (ConPTY on Windows).
 - Panic/crash logs go to `~/.involvex-term/logs/crash-<millis>.log`.
 - Closing the window drops `TermHub`, which kills ConPTY children, joins reader threads, and waits.
+- Shared Electron settings include `terminal.profiles`, `hotkeys`, `window`, `tray`, `quake`, `plugins`, and `sync`; a Rune save must round-trip those keys.
+- Window size on launch comes from `settings.window.width` / `height`.

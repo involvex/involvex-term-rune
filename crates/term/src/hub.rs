@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use alacritty_terminal::event::{Event, EventListener};
-use alacritty_terminal::grid::Scroll;
+use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::term::{Config as TermConfig, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use anyhow::{Context, Result, bail};
@@ -115,6 +115,15 @@ impl PaneHandle {
 
     pub fn clear_buffer(&self) {
         let mut g = self.inner.lock();
+        // Check the last visible line before wiping the VTE; the cleared snapshot has no prompt.
+        let at_prompt = g
+            .snapshot
+            .lines
+            .iter()
+            .rev()
+            .map(|line| line.text.trim_end())
+            .find(|text| !text.is_empty())
+            .is_some_and(|text| text.contains('>') || text.ends_with('$') || text.ends_with('#'));
         // MutexGuard does not split-borrow fields; rebind so parser + term can be borrowed together.
         let inner = &mut *g;
         inner
@@ -122,6 +131,12 @@ impl PaneHandle {
             .advance(&mut inner.term, b"\x1b[2J\x1b[3J\x1b[H");
         g.selection = None;
         g.bump();
+        drop(g);
+        // Only cancel the line when the shell looks idle at a prompt. A running
+        // foreground command must keep running; Clear buffer then only wipes the VTE.
+        if at_prompt {
+            let _ = self.write(b"\x03");
+        }
     }
 
     pub fn cwd(&self) -> PathBuf {
@@ -198,6 +213,20 @@ impl PaneHandle {
             return;
         }
         g.term.scroll_display(Scroll::Bottom);
+        g.bump();
+    }
+
+    pub fn scroll_to_offset(&self, offset: usize) {
+        let mut g = self.inner.lock();
+        let current = g.term.grid().display_offset();
+        let history = g.term.history_size();
+        let target = offset.min(history);
+        if target == current {
+            return;
+        }
+        let delta = (target as i64 - current as i64).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+        g.term.scroll_display(Scroll::Delta(delta));
+        g.selection = None;
         g.bump();
     }
 
@@ -479,20 +508,52 @@ impl TermHub {
         let history = *self.scrollback.lock();
         let theme = *self.theme.lock();
         let extra_env = self.spawn_env.lock().clone();
-        let handle = spawn_pane(
+        let opts = SpawnOpts {
+            cols: cols.max(1),
+            rows: rows.max(1),
+            history,
+            theme,
+            waker: self.waker.clone(),
+            extra_env,
+        };
+        let handle = match spawn_pane(
             self.pty_system.as_ref(),
             PaneId::new(id.clone()),
             &resolved,
-            cwd_path,
-            SpawnOpts {
-                cols: cols.max(1),
-                rows: rows.max(1),
-                history,
-                theme,
-                waker: self.waker.clone(),
-                extra_env,
-            },
-        )?;
+            cwd_path.clone(),
+            opts.clone(),
+        ) {
+            Ok(handle) => handle,
+            Err(first_err) => {
+                // Only the pwsh profile falls back. A missing custom, WSL, or cmd
+                // binary should stay failed instead of silently opening another shell.
+                if profile.id != "pwsh" {
+                    return Err(first_err);
+                }
+                let mut last_err = first_err;
+                let mut spawned = None;
+                for fallback_id in ["powershell", "cmd"] {
+                    let Some(fallback) = profiles.iter().find(|p| p.id == fallback_id) else {
+                        continue;
+                    };
+                    let resolved_fb = resolve_profile(fallback);
+                    match spawn_pane(
+                        self.pty_system.as_ref(),
+                        PaneId::new(id.clone()),
+                        &resolved_fb,
+                        cwd_path.clone(),
+                        opts.clone(),
+                    ) {
+                        Ok(handle) => {
+                            spawned = Some(handle);
+                            break;
+                        }
+                        Err(err) => last_err = err,
+                    }
+                }
+                spawned.ok_or(last_err)?
+            }
+        };
         let arc = Arc::new(handle);
         self.panes.lock().insert(id, arc.clone());
         Ok(arc)
@@ -525,6 +586,7 @@ impl Drop for TermHub {
     }
 }
 
+#[derive(Clone)]
 struct SpawnOpts {
     cols: u16,
     rows: u16,

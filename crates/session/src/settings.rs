@@ -26,10 +26,10 @@ pub struct ThemeSettings {
 }
 
 fn default_bg() -> String {
-    "#1e1e1e".into()
+    "#000000".into()
 }
 fn default_fg() -> String {
-    "#cccccc".into()
+    "#06D700".into()
 }
 fn default_font() -> String {
     "'Cascadia Code', 'CaskaydiaCove Nerd Font', Consolas, monospace".into()
@@ -409,10 +409,18 @@ fn default_scrollback() -> u32 {
     5000
 }
 
+fn default_start_dir() -> String {
+    if cfg!(windows) {
+        r"D:\repos".into()
+    } else {
+        String::new()
+    }
+}
+
 impl Default for TerminalSettings {
     fn default() -> Self {
         Self {
-            start_dir: String::new(),
+            start_dir: default_start_dir(),
             default_profile_id: String::new(),
             profiles: default_profiles(),
             completion_bell: true,
@@ -838,7 +846,12 @@ mod tests {
     fn missing_file_returns_defaults() {
         let dir = tempdir().unwrap();
         let loaded = load_settings(&dir.path().join("nope.json"));
-        assert_eq!(loaded.settings.theme.bg, "#1e1e1e");
+        assert_eq!(loaded.settings.theme.bg, "#000000");
+        assert_eq!(loaded.settings.theme.fg, "#06D700");
+        if cfg!(windows) {
+            assert_eq!(loaded.settings.terminal.start_dir, r"D:\repos");
+        }
+        assert!(loaded.settings.terminal.copy_on_select);
     }
 
     #[test]

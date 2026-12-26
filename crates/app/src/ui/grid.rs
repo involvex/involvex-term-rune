@@ -226,8 +226,8 @@ fn current_ratio(st: &State, split_id: &str) -> Option<f64> {
 
 fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find::PaneHit]) -> El {
     let focused = s.focused_pane_id().as_deref() == Some(pane_id);
-    let bg = Color::srgb(parse_hex(&s.settings.theme.bg).unwrap_or(0x1e1e1e));
-    let fg = Color::srgb(parse_hex(&s.settings.theme.fg).unwrap_or(0xcccccc));
+    let bg = Color::srgb(parse_hex(&s.settings.theme.bg).unwrap_or(0x000000));
+    let fg = Color::srgb(parse_hex(&s.settings.theme.fg).unwrap_or(0x06d700));
     let font = term_font(s);
     let (cell_w, cell_h) = cell_size(s);
     let border = if focused {
@@ -320,10 +320,17 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
                 }
                 return;
             }
+            let (pane_w, pane_h) = st
+                .pane_pixels
+                .get(&pid_menu)
+                .copied()
+                .unwrap_or((320.0, 240.0));
+            let menu_w = 176.0;
+            let menu_h = 232.0;
             st.term_menu = Some(crate::TermMenu {
                 pane_id: pid_menu.clone(),
-                x: p.x,
-                y: p.y,
+                x: p.x.min((pane_w - menu_w).max(0.0)),
+                y: p.y.min((pane_h - menu_h).max(0.0)),
             });
         });
 
@@ -351,16 +358,15 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
             ));
         }
 
-        if focused
-            && s.cursor_blink_on
-            && let Some((cy, cx)) = snap.cursor
+        if let Some((cy, cx)) = snap.cursor
+            && ((!focused) || s.cursor_blink_on)
         {
             let cursor_color =
                 Color::srgb(parse_hex(&s.settings.terminal.cursor_color).unwrap_or(0x06d700));
             let style = s.settings.terminal.cursor_style.to_ascii_lowercase();
             let bar = style == "bar";
             let underline = style == "underline";
-            let cursor = el()
+            let mut cursor = el()
                 .key(format!("pane-{pane_id}-cursor"))
                 .absolute(
                     cx as f32 * cell_w,
@@ -371,28 +377,50 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
                     },
                 )
                 .w(if bar { 2.0 } else { cell_w })
-                .h(if underline { 2.0 } else { cell_h })
-                .fill(if bar || underline {
-                    cursor_color
-                } else {
-                    cursor_color.alpha(0.55)
-                });
+                .h(if underline { 2.0 } else { cell_h });
+            cursor = if !focused {
+                cursor
+                    .fill(cursor_color.alpha(0.0))
+                    .border(1.5, cursor_color)
+            } else if bar || underline {
+                cursor.fill(cursor_color)
+            } else {
+                cursor.fill(cursor_color.alpha(0.55))
+            };
             grid = grid.child(cursor);
         }
 
         if s.settings.terminal.scrollbar && snap.history_size > 0 {
             let track_h = (snap.rows as f32 * cell_h).max(1.0);
             let total = (snap.history_size + snap.rows) as f32;
-            let thumb_h = (track_h * snap.rows as f32 / total).max(12.0);
+            let thumb_h = (track_h * snap.rows as f32 / total).max(12.0).min(track_h);
             let max_off = snap.history_size.max(1) as f32;
             let travel = (track_h - thumb_h).max(0.0);
             let top = travel * (1.0 - snap.display_offset as f32 / max_off);
+            let history = snap.history_size;
+            let pid_scroll = pane_id.to_string();
             grid = grid.child(
                 el().key(format!("pane-{pane_id}-scroll"))
-                    .absolute((snap.cols as f32 * cell_w - 6.0).max(0.0), top)
-                    .w(4.0)
-                    .h(thumb_h)
-                    .fill(fg.alpha(0.35)),
+                    .absolute((snap.cols as f32 * cell_w - 8.0).max(0.0), 0.0)
+                    .w(8.0)
+                    .h(track_h)
+                    .hit()
+                    .on_drag(move |st: &mut State, drag: &mut Drag, _tx: &mut Tx| {
+                        let Some(handle) = st.hub.get(&pid_scroll) else {
+                            return;
+                        };
+                        let track = drag.h.max(track_h).max(1.0);
+                        let frac = (drag.y / track).clamp(0.0, 1.0);
+                        let offset = ((1.0 - frac) * history as f32).round() as usize;
+                        handle.scroll_to_offset(offset);
+                    })
+                    .child(
+                        el().key(format!("pane-{pane_id}-scroll-thumb"))
+                            .absolute(2.0, top)
+                            .w(4.0)
+                            .h(thumb_h)
+                            .fill(fg.alpha(0.35)),
+                    ),
             );
         }
     } else {

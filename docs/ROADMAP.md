@@ -1,6 +1,6 @@
 # Roadmap — involvex-term-rune
 
-Stand: 23.12.2026. Daily-Driver-Ziel: Rune-Terminal soll Windows Terminal ersetzen.
+Stand: 26.12.2026. Daily-Driver-Ziel: Rune-Terminal soll Windows Terminal ersetzen.
 
 Die volle Phasenliste liegt in der Produkt-Roadmap. Diese Datei ist der Repo-Stand für Agenten.
 
@@ -22,7 +22,7 @@ Akzeptanz: Clean Build auf frischer Maschine, kein Zombie-pwsh nach Schließen.
 
 ## Phase 1 — Feel & Rendering
 
-Audit nach dem Feel-gap close-out: [AUDIT-phase1.md](AUDIT-phase1.md). Theme-Zellen, PSReadLine-Tasten, Clipboard, Pane-Menü und Settings-Live-Apply sind verdrahtet. Das 8-Punkte-Feel-Gate gegen Windows Terminal ist noch offen (GUI-Retest).
+Audit nach dem Windows-Feel-Gate: [AUDIT-phase1.md](AUDIT-phase1.md). Theme-Zellen, PSReadLine-Tasten, Clipboard, Pane-Menü und Settings-Live-Apply sind verdrahtet. Das 8-Punkte-Feel-Gate gegen Windows Terminal ist am 26.12.2026 auf der Windows-GUI gelaufen; die bestätigten Fehler sind behoben.
 
 - Eingabe-Latenz (Key → Glyph)
 - Rendering unter Heavy Output

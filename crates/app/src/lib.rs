@@ -11,9 +11,10 @@ use std::time::Duration;
 use rune::{AppSpec, Latest, Shortcut, TextEdit, Tx, Waker};
 use rune_kit::{Hsv, NumberFieldState, SelectState, ShortcutRecorderState};
 use session::{
-    AppSettings, CommandSnippet, PaneNode, Place, SessionState, SplitDir, TabState, can_add_pane,
-    first_leaf_id, load_session, load_settings, new_pane_id, new_snippet_id, remove_leaf,
-    save_session, save_settings, session_path, settings_path, split_leaf,
+    AppSettings, CliCommand, CommandSnippet, PaneNode, Place, SessionState, SplitDir,
+    SplitDirection, TabState, can_add_pane, drain_instance_argv, first_leaf_id, instance_listening,
+    load_session, load_settings, new_pane_id, new_snippet_id, parse_cli_args, remove_leaf,
+    save_session, save_settings, session_path, set_instance_waker, settings_path, split_leaf,
 };
 use term::ProfileKind;
 
@@ -535,6 +536,10 @@ pub struct State {
     pub pane_focus_pending: bool,
     pub pending_close_tab: Option<usize>,
     window_fitted: bool,
+    pending_cli: Vec<CliCommand>,
+    instance_focus: bool,
+    #[cfg(test)]
+    spawn_cli_panes: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -666,6 +671,10 @@ impl Default for State {
             pane_focus_pending: true,
             pending_close_tab: None,
             window_fitted: false,
+            pending_cli: Vec::new(),
+            instance_focus: false,
+            #[cfg(test)]
+            spawn_cli_panes: true,
         }
     }
 }
@@ -1438,6 +1447,10 @@ impl State {
     }
 
     pub fn new_tab_in(&mut self, cwd: Option<&str>) {
+        self.new_tab_with(cwd, None);
+    }
+
+    pub fn new_tab_with(&mut self, cwd: Option<&str>, profile_id: Option<&str>) {
         if self.tabs.len() >= session::MAX_TABS {
             return;
         }
@@ -1452,8 +1465,13 @@ impl State {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let profile = self.spawn_profile_id(cwd_owned.as_deref(), None);
+        let profile = self.spawn_profile_id(cwd_owned.as_deref(), profile_id);
+        #[cfg(not(test))]
         self.spawn_pane(&id, cwd_owned.as_deref(), profile.as_deref());
+        #[cfg(test)]
+        if self.spawn_cli_panes {
+            self.spawn_pane(&id, cwd_owned.as_deref(), profile.as_deref());
+        }
         self.tabs.push(TabState {
             title: "Shell".into(),
             custom_title: None,
@@ -1548,6 +1566,15 @@ impl State {
     }
 
     pub fn split_focused(&mut self, dir: SplitDir) {
+        self.split_focused_with(dir, None, None);
+    }
+
+    pub fn split_focused_with(
+        &mut self,
+        dir: SplitDir,
+        cwd: Option<&str>,
+        profile_id: Option<&str>,
+    ) {
         if can_add_pane(&self.tabs, self.active_tab).is_err() {
             return;
         }
@@ -1560,9 +1587,18 @@ impl State {
                 .unwrap_or_else(|| first_leaf_id(&tab.root).to_string())
         };
         let new_id = new_pane_id();
-        let cwd = self.hub.get(&focus).map(|p| p.cwd().display().to_string());
-        let profile = self.spawn_profile_id(cwd.as_deref(), None);
+        let cwd = cwd
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| self.hub.get(&focus).map(|p| p.cwd().display().to_string()));
+        let profile = self.spawn_profile_id(cwd.as_deref(), profile_id);
+        #[cfg(not(test))]
         self.spawn_pane(&new_id, cwd.as_deref(), profile.as_deref());
+        #[cfg(test)]
+        if self.spawn_cli_panes {
+            self.spawn_pane(&new_id, cwd.as_deref(), profile.as_deref());
+        }
         let new_leaf = PaneNode::Leaf {
             pane_id: new_id.clone(),
             cwd,
@@ -1574,6 +1610,62 @@ impl State {
         tab.root = split_leaf(tab.root.clone(), &focus, new_leaf, dir, Place::After);
         self.focused_pane = Some(new_id);
         self.persist_session();
+    }
+
+    /// Apply a forwarded `sp` / `nt` command after shells exist.
+    pub fn apply_cli_command(&mut self, cmd: CliCommand) {
+        match cmd {
+            CliCommand::NewTab { dir, profile } => {
+                self.new_tab_with(dir.as_deref(), profile.as_deref());
+            }
+            CliCommand::Split {
+                direction,
+                dir,
+                profile,
+            } => {
+                let split_dir = match direction {
+                    SplitDirection::Horizontal => SplitDir::Horizontal,
+                    SplitDirection::Vertical => SplitDir::Vertical,
+                };
+                self.split_focused_with(split_dir, dir.as_deref(), profile.as_deref());
+            }
+        }
+        self.pane_focus_pending = true;
+        self.instance_focus = true;
+    }
+
+    fn ingest_instance_argv(&mut self) -> bool {
+        let batches = drain_instance_argv();
+        if batches.is_empty() {
+            return false;
+        }
+        for argv in batches {
+            if let Some(cmd) = parse_cli_args(&argv) {
+                self.pending_cli.push(cmd);
+            } else {
+                self.instance_focus = true;
+            }
+        }
+        true
+    }
+
+    fn flush_cli_commands(&mut self) -> bool {
+        if !self.bootstrapped {
+            return false;
+        }
+        let mut changed = false;
+        if !self.pending_cli.is_empty() {
+            let cmds = std::mem::take(&mut self.pending_cli);
+            for cmd in cmds {
+                self.apply_cli_command(cmd);
+            }
+            changed = true;
+        }
+        if self.instance_focus {
+            self.pane_focus_pending = true;
+            changed = true;
+        }
+        changed
     }
 
     pub fn close_focused_pane(&mut self) {
@@ -1787,7 +1879,8 @@ impl State {
 fn setup_state(s: &mut State, waker: Waker) {
     s.status_latest.set_waker(waker.clone());
     s.palette_latest.set_waker(waker.clone());
-    s.hub.set_waker(waker);
+    s.hub.set_waker(waker.clone());
+    set_instance_waker(waker);
 }
 
 fn fit_window_to_work_area(s: &mut State, tx: &mut Tx) {
@@ -1824,6 +1917,21 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if !s.bootstrapped {
         s.ensure_shells();
         changed = true;
+    }
+    if s.ingest_instance_argv() {
+        changed = true;
+    }
+    if s.flush_cli_commands() {
+        changed = true;
+    }
+    if s.instance_focus {
+        let key = tx.window_key().unwrap_or("main").to_string();
+        tx.focus_window(key);
+        s.instance_focus = false;
+        changed = true;
+    }
+    if instance_listening() {
+        tx.wake_after(Duration::from_millis(50));
     }
     if s.settings_open {
         if s.apply_settings_live() {
@@ -2161,5 +2269,63 @@ mod tests {
             Some(format!("pane-{pane}").as_str()),
             "the terminal pane must own keyboard focus so typing works without a click"
         );
+    }
+
+    #[test]
+    fn cli_new_tab_and_split_apply_dir_and_profile() {
+        let path = session_path();
+        let backup = std::fs::read(&path).ok();
+        let mut state = State {
+            bootstrapped: true,
+            spawn_cli_panes: false,
+            ..State::default()
+        };
+        let before_tabs = state.tabs.len();
+        state.apply_cli_command(CliCommand::NewTab {
+            dir: Some(r"C:\repos".into()),
+            profile: Some("cmd".into()),
+        });
+        assert_eq!(state.tabs.len(), before_tabs + 1);
+        let tab = state.tabs.last().expect("cli tab");
+        match &tab.root {
+            PaneNode::Leaf {
+                cwd, profile_id, ..
+            } => {
+                assert_eq!(cwd.as_deref(), Some(r"C:\repos"));
+                assert_eq!(profile_id.as_deref(), Some("cmd"));
+            }
+            _ => panic!("new tab should be a single leaf"),
+        }
+
+        let before_panes = session::count_leaves(&state.tabs[state.active_tab].root);
+        state.apply_cli_command(CliCommand::Split {
+            direction: SplitDirection::Vertical,
+            dir: Some(r"D:\repos".into()),
+            profile: Some("pwsh".into()),
+        });
+        assert_eq!(
+            session::count_leaves(&state.tabs[state.active_tab].root),
+            before_panes + 1
+        );
+        let leaves = session::collect_leaves(&state.tabs[state.active_tab].root);
+        let focused = state.focused_pane.clone().expect("focused pane");
+        let leaf = leaves.into_iter().find(|n| match n {
+            PaneNode::Leaf { pane_id, .. } => pane_id == &focused,
+            _ => false,
+        });
+        match leaf {
+            Some(PaneNode::Leaf {
+                cwd, profile_id, ..
+            }) => {
+                assert_eq!(cwd.as_deref(), Some(r"D:\repos"));
+                assert_eq!(profile_id.as_deref(), Some("pwsh"));
+            }
+            _ => panic!("split should focus the new leaf"),
+        }
+        if let Some(bytes) = backup {
+            let _ = std::fs::write(&path, bytes);
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }

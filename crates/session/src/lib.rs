@@ -7,6 +7,7 @@ pub mod cli;
 pub mod crash;
 pub mod env_hooks;
 pub mod git;
+pub mod instance;
 pub mod palette;
 pub mod panes;
 pub mod process;
@@ -19,7 +20,10 @@ pub use agent::{
     FOOTER_LIMIT, OpencodeSession, OpencodeStatus, get_opencode_status, interrupt_bytes,
     launch_command, opencode_available,
 };
-pub use cli::{CliCommand, SplitDirection, parse_cli_args};
+pub use cli::{
+    CliCommand, SplitDirection, absolutize_cli_args, decode_ipc_argv, encode_ipc_argv,
+    parse_cli_args,
+};
 pub use crash::{
     crash_log_name, format_crash_report, install_panic_hook, log_current_panic, logs_dir,
     write_crash_report,
@@ -27,6 +31,10 @@ pub use crash::{
 pub use env_hooks::build_env_hooks;
 pub use git::{
     GitStatus, find_repo_root, get_git_status, get_remote_url, git_action, list_local_branches,
+};
+pub use instance::{
+    InstanceGuard, InstanceStart, drain_instance_argv, instance_listening, set_instance_waker,
+    start_desktop_instance, start_instance_in,
 };
 pub use palette::{
     filter_commands, load_palette_mru, palette_mru_path, remember_palette_command, score_fuzzy,

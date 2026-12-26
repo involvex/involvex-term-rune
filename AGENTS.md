@@ -42,10 +42,11 @@
 - If the `pwsh` profile cannot start (broken WindowsApps alias), `TermHub::spawn` falls back to Windows PowerShell, then cmd. Other profiles do not fall back.
 - The desktop binary is `target/debug/involvex-term` (`cargo run -p desktop`). On Windows it is a GUI-subsystem exe (`windows_subsystem = "windows"`); helper `git` / `where.exe` / `opencode` use `CREATE_NO_WINDOW`. Rune does not load the exe icon for the live window — call `rune::set_app_icon` with `resources/icon.png` before `rune::run`. On Linux the GUI needs `libxkbcommon-x11-0`.
 - Chrome hotkeys come from `settings.hotkeys`. Ctrl+L / Ctrl+G / Ctrl+P and unmodified Tab stay with the shell even if remapped.
+- The Rune desktop is single-instance. A second `involvex-term` launch forwards argv over localhost (`rune-instance.lock` / `rune-instance.port` under `~/.involvex-term/`) and exits. `sp` / `nt` apply after shells bootstrap. While the listener is up, `poll_state` arms a 50ms wake so a resting window still drains CLI commands.
 
 ## Current work
 
-- Phase 1 feel-gate ran on the Windows GUI against Windows Terminal on 26.12.2026 (`docs/AUDIT-phase1.md`). Confirmed failures are fixed: shell fallback when `pwsh` cannot start, Clear buffer, footer CPU/MEM refresh, scrollbar drag, hollow unfocused cursor, window fit, pane-menu clamp, fresh-install green-on-black defaults. Next Now item is single-instance argv. Tray, quake, plugins loader, Gist sync, updater, and Explorer stay Later. See `ROADMAP.md`. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
+- Phase 1 feel-gate is done (`docs/AUDIT-phase1.md`). Single-instance argv (`sp` / `nt`) is wired for the Rune desktop. Tray, quake, plugins loader, Gist sync, updater, and Explorer stay Later. See `ROADMAP.md`. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
 
 ## Learned preferences
 

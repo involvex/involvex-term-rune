@@ -4,8 +4,6 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 ## Now
 
-- [ ] Single-instance argv (`sp` / `nt`) for `@involvex/term` CLI
-
 ## Later
 
 1. Tray, quake, Gist sync
@@ -16,6 +14,7 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 ## Done
 
+- [x] Single-instance argv (`sp` / `nt`) for `@involvex/term` CLI
 - [x] Phase 1 feel-gate: Windows GUI vs Windows Terminal on 26.12.2026; confirmed failures fixed (`docs/AUDIT-phase1.md`)
 - [x] Daily-driver defaults for fresh installs: green-on-black (`#06D700`), start `D:\repos`, copy-on-select; existing `settings.json` unchanged
 - [x] Phase 0: pin docs, reproducible CI, crash log, ConPTY shutdown, schema versions (`docs/ROADMAP.md`)

@@ -4,14 +4,16 @@
 //! under `~/.involvex-term/` so the two apps do not steal each other's windows
 //! during overlap.
 
+use std::collections::hash_map::RandomState;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{BufRead, BufReader, Write};
+use std::hash::{BuildHasher, Hasher};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 
@@ -135,13 +137,15 @@ fn try_become_primary(dir: &Path) -> Result<InstanceGuard, LockFail> {
         TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).map_err(|_| LockFail::Io)?;
     listener.set_nonblocking(true).map_err(|_| LockFail::Io)?;
     let port = listener.local_addr().map_err(|_| LockFail::Io)?.port();
-    fs::write(port_path(dir), port.to_string()).map_err(|_| LockFail::Io)?;
+    let token = new_ipc_token();
+    fs::write(port_path(dir), format!("{port} {token}")).map_err(|_| LockFail::Io)?;
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = Arc::clone(&stop);
+    let token_thread = token.clone();
     let handle = thread::Builder::new()
         .name("rune-instance-ipc".into())
-        .spawn(move || listen_loop(listener, stop_thread))
+        .spawn(move || listen_loop(listener, stop_thread, token_thread))
         .map_err(|_| LockFail::Io)?;
 
     Ok(InstanceGuard {
@@ -153,10 +157,10 @@ fn try_become_primary(dir: &Path) -> Result<InstanceGuard, LockFail> {
     })
 }
 
-fn listen_loop(listener: TcpListener, stop: Arc<AtomicBool>) {
+fn listen_loop(listener: TcpListener, stop: Arc<AtomicBool>, token: String) {
     while !stop.load(Ordering::Relaxed) {
         match listener.accept() {
-            Ok((stream, _)) => handle_client(stream),
+            Ok((stream, _)) => handle_client(stream, &token),
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(20));
             }
@@ -165,14 +169,23 @@ fn listen_loop(listener: TcpListener, stop: Arc<AtomicBool>) {
     }
 }
 
-fn handle_client(stream: TcpStream) {
+fn handle_client(stream: TcpStream, expected_token: &str) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream.take(MAX_IPC_LINE + 1));
     let mut line = String::new();
-    if reader.read_line(&mut line).is_err() || line.len() as u64 > MAX_IPC_LINE {
+    if reader.read_line(&mut line).is_err() {
         return;
     }
-    let argv = decode_ipc_argv(&line);
+    if line.len() as u64 > MAX_IPC_LINE || !line.ends_with('\n') {
+        return;
+    }
+    let Some((token, payload)) = line.trim().split_once(' ') else {
+        return;
+    };
+    if !tokens_equal(token, expected_token) {
+        return;
+    }
+    let argv = decode_ipc_argv(payload);
     {
         let mut rt = runtime().lock();
         rt.pending.push(argv);
@@ -186,8 +199,8 @@ fn handle_client(stream: TcpStream) {
 fn forward_to_primary(dir: &Path, args: &[String]) -> bool {
     let payload = encode_ipc_argv(args);
     for _ in 0..FORWARD_ATTEMPTS {
-        if let Some(port) = read_port(dir)
-            && send_payload(port, &payload)
+        if let Some((port, token)) = read_endpoint(dir)
+            && send_payload(port, &token, &payload)
         {
             return true;
         }
@@ -196,18 +209,49 @@ fn forward_to_primary(dir: &Path, args: &[String]) -> bool {
     false
 }
 
-fn read_port(dir: &Path) -> Option<u16> {
+fn read_endpoint(dir: &Path) -> Option<(u16, String)> {
     let text = fs::read_to_string(port_path(dir)).ok()?;
-    text.trim().parse().ok()
+    let mut parts = text.split_whitespace();
+    let port = parts.next()?.parse().ok()?;
+    let token = parts.next()?.to_string();
+    if token.is_empty() {
+        return None;
+    }
+    Some((port, token))
 }
 
-fn send_payload(port: u16, payload: &str) -> bool {
+fn send_payload(port: u16, token: &str, payload: &str) -> bool {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(200)) else {
         return false;
     };
     let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-    writeln!(stream, "{payload}").is_ok()
+    writeln!(stream, "{token} {payload}").is_ok()
+}
+
+fn new_ipc_token() -> String {
+    let state = RandomState::new();
+    let mut left = state.build_hasher();
+    left.write_u32(std::process::id());
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    left.write_u128(nanos);
+    let mut right = state.build_hasher();
+    right.write_u64(left.finish());
+    right.write_u128(nanos.rotate_left(17));
+    format!("{:016x}{:016x}", left.finish(), right.finish())
+}
+
+fn tokens_equal(left: &str, right: &str) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.bytes()
+        .zip(right.bytes())
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
 }
 
 /// Drain argv forwarded by later launches, plus the first-launch CLI command.
@@ -347,6 +391,29 @@ mod tests {
         }
         assert_eq!(got.len(), 1);
         assert!(got[0].is_empty());
+        drop(primary);
+    }
+
+    #[test]
+    fn ipc_rejects_missing_token_and_oversized_line() {
+        let _guard = test_lock();
+        let dir = tempdir().unwrap();
+        let primary = match start_instance_in(dir.path(), &[]) {
+            InstanceStart::Primary(guard) => guard,
+            InstanceStart::Secondary => panic!("first claim should own the lock"),
+        };
+        let (port, token) = read_endpoint(dir.path()).expect("endpoint");
+        {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            writeln!(stream, "[\"nt\"]").unwrap();
+        }
+        {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            let huge = "x".repeat((MAX_IPC_LINE as usize) + 8);
+            let _ = writeln!(stream, "{token} {huge}");
+        }
+        thread::sleep(Duration::from_millis(80));
+        assert!(drain_instance_argv().is_empty());
         drop(primary);
     }
 }

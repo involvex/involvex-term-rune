@@ -18,6 +18,8 @@ Desktop-first MVP:
 
 Not yet: Store/MSIX, Explorer menu, Node plugins, tray/quake.
 
+Fresh installs default to green-on-black (`#06D700` / `#000000`) and start directory `D:\repos`. An existing `~/.involvex-term/settings.json` is left unchanged.
+
 ## Rune pin
 
 Rune is pre-release. This repo pins `rune`, `rune-kit`, `rune-theme-opencode`, and every remaining `[patch.crates-io]` entry to one git URL and rev:

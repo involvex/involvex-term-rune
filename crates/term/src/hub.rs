@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use alacritty_terminal::event::{Event, EventListener};
-use alacritty_terminal::grid::Scroll;
+use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::term::{Config as TermConfig, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use anyhow::{Context, Result, bail};
@@ -122,6 +122,10 @@ impl PaneHandle {
             .advance(&mut inner.term, b"\x1b[2J\x1b[3J\x1b[H");
         g.selection = None;
         g.bump();
+        drop(g);
+        // Cancel any half-typed line and let the shell reprint the prompt.
+        // Ctrl+C is the interrupt byte, not the chrome Ctrl+L chord.
+        let _ = self.write(b"\x03");
     }
 
     pub fn cwd(&self) -> PathBuf {
@@ -198,6 +202,20 @@ impl PaneHandle {
             return;
         }
         g.term.scroll_display(Scroll::Bottom);
+        g.bump();
+    }
+
+    pub fn scroll_to_offset(&self, offset: usize) {
+        let mut g = self.inner.lock();
+        let current = g.term.grid().display_offset();
+        let history = g.term.history_size();
+        let target = offset.min(history);
+        if target == current {
+            return;
+        }
+        let delta = target as i32 - current as i32;
+        g.term.scroll_display(Scroll::Delta(delta));
+        g.selection = None;
         g.bump();
     }
 
@@ -479,20 +497,50 @@ impl TermHub {
         let history = *self.scrollback.lock();
         let theme = *self.theme.lock();
         let extra_env = self.spawn_env.lock().clone();
-        let handle = spawn_pane(
+        let opts = SpawnOpts {
+            cols: cols.max(1),
+            rows: rows.max(1),
+            history,
+            theme,
+            waker: self.waker.clone(),
+            extra_env,
+        };
+        let handle = match spawn_pane(
             self.pty_system.as_ref(),
             PaneId::new(id.clone()),
             &resolved,
-            cwd_path,
-            SpawnOpts {
-                cols: cols.max(1),
-                rows: rows.max(1),
-                history,
-                theme,
-                waker: self.waker.clone(),
-                extra_env,
-            },
-        )?;
+            cwd_path.clone(),
+            opts.clone(),
+        ) {
+            Ok(handle) => handle,
+            Err(first_err) => {
+                let mut last_err = first_err;
+                let mut spawned = None;
+                for fallback_id in ["powershell", "cmd", "pwsh"] {
+                    if profile.id == fallback_id {
+                        continue;
+                    }
+                    let Some(fallback) = profiles.iter().find(|p| p.id == fallback_id) else {
+                        continue;
+                    };
+                    let resolved_fb = resolve_profile(fallback);
+                    match spawn_pane(
+                        self.pty_system.as_ref(),
+                        PaneId::new(id.clone()),
+                        &resolved_fb,
+                        cwd_path.clone(),
+                        opts.clone(),
+                    ) {
+                        Ok(handle) => {
+                            spawned = Some(handle);
+                            break;
+                        }
+                        Err(err) => last_err = err,
+                    }
+                }
+                spawned.ok_or(last_err)?
+            }
+        };
         let arc = Arc::new(handle);
         self.panes.lock().insert(id, arc.clone());
         Ok(arc)
@@ -525,6 +573,7 @@ impl Drop for TermHub {
     }
 }
 
+#[derive(Clone)]
 struct SpawnOpts {
     cols: u16,
     rows: u16,

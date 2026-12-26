@@ -361,7 +361,7 @@ fn text_to_env(text: &str) -> Option<HashMap<String, String>> {
 fn hsv_from_hex(hex: &str, fallback: &str) -> Hsv {
     Hsv::from_hex(hex)
         .or_else(|| Hsv::from_hex(fallback))
-        .unwrap_or_else(|| Hsv::from_hex("#cccccc").expect("fallback hex"))
+        .unwrap_or_else(|| Hsv::from_hex("#06D700").expect("fallback hex"))
 }
 
 fn recorder_from_hotkey(spec: &str) -> ShortcutRecorderState {
@@ -380,8 +380,8 @@ pub fn theme_presets() -> &'static [(
         (
             "involvex",
             "involvex dark",
-            "#1e1e1e",
-            "#cccccc",
+            "#000000",
+            "#06D700",
             "'Cascadia Code', Consolas, monospace",
         ),
         (
@@ -534,6 +534,7 @@ pub struct State {
     pub pane_pixels: std::collections::HashMap<String, (f32, f32)>,
     pub pane_focus_pending: bool,
     pub pending_close_tab: Option<usize>,
+    window_fitted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -617,8 +618,8 @@ impl Default for State {
             window_w_field: NumberFieldState::new(Some(f64::from(settings.window.width))),
             window_h_field: NumberFieldState::new(Some(f64::from(settings.window.height))),
             quake_h_field: NumberFieldState::new(Some(f64::from(settings.quake.height_percent))),
-            bg_hsv: hsv_from_hex(&settings.theme.bg, "#1e1e1e"),
-            fg_hsv: hsv_from_hex(&settings.theme.fg, "#cccccc"),
+            bg_hsv: hsv_from_hex(&settings.theme.bg, "#000000"),
+            fg_hsv: hsv_from_hex(&settings.theme.fg, "#06D700"),
             cursor_hsv: hsv_from_hex(&settings.terminal.cursor_color, "#06D700"),
             select_states: HashMap::new(),
             hotkey_recorders: settings
@@ -664,6 +665,7 @@ impl Default for State {
             pane_pixels: std::collections::HashMap::new(),
             pane_focus_pending: true,
             pending_close_tab: None,
+            window_fitted: false,
         }
     }
 }
@@ -784,13 +786,37 @@ impl State {
         );
         self.hub.set_spawn_env(env);
         let profile = self.spawn_profile_id(resolved_cwd.as_deref(), profile_id);
-        let _ = self.hub.spawn(
-            id.to_string(),
-            resolved_cwd.as_deref(),
-            80,
-            24,
-            profile.as_deref(),
-        );
+        if self
+            .hub
+            .spawn(
+                id.to_string(),
+                resolved_cwd.as_deref(),
+                80,
+                24,
+                profile.as_deref(),
+            )
+            .is_err()
+        {
+            // A Store/App Execution Alias for pwsh can exist and still refuse to start.
+            for fallback in ["powershell", "cmd", "pwsh"] {
+                if profile.as_deref() == Some(fallback) {
+                    continue;
+                }
+                if self
+                    .hub
+                    .spawn(
+                        id.to_string(),
+                        resolved_cwd.as_deref(),
+                        80,
+                        24,
+                        Some(fallback),
+                    )
+                    .is_ok()
+                {
+                    break;
+                }
+            }
+        }
     }
 
     pub fn apply_pane_sizes(&mut self) {
@@ -1103,8 +1129,8 @@ impl State {
         self.window_h_field = NumberFieldState::new(Some(f64::from(self.settings.window.height)));
         self.quake_h_field =
             NumberFieldState::new(Some(f64::from(self.settings.quake.height_percent)));
-        self.bg_hsv = hsv_from_hex(&self.settings.theme.bg, "#1e1e1e");
-        self.fg_hsv = hsv_from_hex(&self.settings.theme.fg, "#cccccc");
+        self.bg_hsv = hsv_from_hex(&self.settings.theme.bg, "#000000");
+        self.fg_hsv = hsv_from_hex(&self.settings.theme.fg, "#06D700");
         self.cursor_hsv = hsv_from_hex(&self.settings.terminal.cursor_color, "#06D700");
         self.hotkey_recorders = self
             .settings
@@ -1392,7 +1418,7 @@ impl State {
     pub fn set_theme_bg(&mut self, hex: String) {
         self.settings.theme.bg = hex.clone();
         self.edit_bg = TextEdit::new(hex.clone());
-        self.bg_hsv = hsv_from_hex(&hex, "#1e1e1e");
+        self.bg_hsv = hsv_from_hex(&hex, "#000000");
         self.hub
             .set_theme_colors(crate::ui::grid::theme_colors(self));
         self.persist_settings();
@@ -1401,7 +1427,7 @@ impl State {
     pub fn set_theme_fg(&mut self, hex: String) {
         self.settings.theme.fg = hex.clone();
         self.edit_fg = TextEdit::new(hex.clone());
-        self.fg_hsv = hsv_from_hex(&hex, "#cccccc");
+        self.fg_hsv = hsv_from_hex(&hex, "#06D700");
         self.hub
             .set_theme_colors(crate::ui::grid::theme_colors(self));
         self.persist_settings();
@@ -1788,8 +1814,37 @@ fn setup_state(s: &mut State, waker: Waker) {
     s.hub.set_waker(waker);
 }
 
+fn fit_window_to_work_area(s: &mut State, tx: &mut Tx) {
+    if s.window_fitted {
+        return;
+    }
+    let displays = rune::displays();
+    let Some(display) = displays
+        .iter()
+        .find(|d| d.primary)
+        .or_else(|| displays.first())
+    else {
+        return;
+    };
+    let scale = if display.scale.is_finite() && display.scale > 0.0 {
+        display.scale as f32
+    } else {
+        1.0
+    };
+    let ((wx, wy), (ww, wh)) = display.work_area();
+    let max_w = (ww as f32 / scale).max(640.0);
+    let max_h = (wh as f32 / scale).max(400.0);
+    let w = s.settings.window.width.clamp(640.0, 4000.0).min(max_w);
+    let h = s.settings.window.height.clamp(400.0, 3000.0).min(max_h);
+    let x = wx as f32 / scale;
+    let y = wy as f32 / scale;
+    tx.set_window_frame([x, y, w, h]);
+    s.window_fitted = true;
+}
+
 fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    fit_window_to_work_area(s, tx);
     if !s.bootstrapped {
         s.ensure_shells();
         changed = true;
@@ -1853,7 +1908,9 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let refresh_s = (s.settings.footer.refresh_ms.max(500) as f64) / 1000.0;
     if s.bootstrapped && (s.status_tick < 0.0 || t - s.status_tick >= refresh_s) {
         s.status_tick = t;
-        s.request_status_refresh(false);
+        // Periodic samples must bypass Latest::request_if_changed: the cwd key
+        // stays the same while CPU/mem/git keep changing.
+        s.request_status_refresh(true);
     }
     changed
 }

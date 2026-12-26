@@ -786,37 +786,13 @@ impl State {
         );
         self.hub.set_spawn_env(env);
         let profile = self.spawn_profile_id(resolved_cwd.as_deref(), profile_id);
-        if self
-            .hub
-            .spawn(
-                id.to_string(),
-                resolved_cwd.as_deref(),
-                80,
-                24,
-                profile.as_deref(),
-            )
-            .is_err()
-        {
-            // A Store/App Execution Alias for pwsh can exist and still refuse to start.
-            for fallback in ["powershell", "cmd", "pwsh"] {
-                if profile.as_deref() == Some(fallback) {
-                    continue;
-                }
-                if self
-                    .hub
-                    .spawn(
-                        id.to_string(),
-                        resolved_cwd.as_deref(),
-                        80,
-                        24,
-                        Some(fallback),
-                    )
-                    .is_ok()
-                {
-                    break;
-                }
-            }
-        }
+        let _ = self.hub.spawn(
+            id.to_string(),
+            resolved_cwd.as_deref(),
+            80,
+            24,
+            profile.as_deref(),
+        );
     }
 
     pub fn apply_pane_sizes(&mut self) {

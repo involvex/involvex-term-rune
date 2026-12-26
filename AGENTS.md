@@ -25,7 +25,7 @@
 ## Conventions
 
 - Keep `rune`, `rune-kit`, `rune-theme-opencode`, and every remaining `[patch.crates-io]` entry on one URL + rev (`https://github.com/anomalyco/rune` @ `080b6271e3f0d3e15b2d7c0a718265217a6a8084`). Bump every `rev` together (`rune pins sync --rev <sha>`); see `docs/ROADMAP.md`. This pin vendors no crates-io patches.
-- Prefer `rune_theme_opencode::kit` semantic colors for chrome; terminal grid default cells follow `settings.theme.fg` / `bg` (fresh-install defaults `#000000` / `#06D700`; existing `settings.json` stays).
+- Prefer `rune_theme_opencode::kit` semantic colors for chrome; terminal grid default cells follow `settings.theme.fg` / `bg` (fresh-install defaults fg `#06D700` / bg `#000000`; existing `settings.json` stays).
 - Pad with `Cx::safe_area()` and `Cx::keyboard_inset()`.
 - Never `pty.write` shell init into a live session — inject OSC hooks via spawn args.
 - Settings live at `~/.involvex-term/settings.json` (unknown keys preserved on write). Full original Electron schema plus Rune extras (`schemaVersion`, ligatures, copyOnSelect, cursorBlink, cursorColor). `schemaVersion` / session `version` 1; missing versions migrate on load. Settings is live-apply (no Save) across eight tabs.
@@ -38,8 +38,8 @@
 - Pane budgets: 10 tabs / 20 panes / 6 per tab / hard cap 24 live PTYs.
 - Adding fields on `State` restarts under `rune dev`; keep grid data behind `Arc` handles.
 - Resting windows only poll when `Tx::wake_after` is armed. Cursor blink must schedule the next wake from `poll_state`, or the caret freezes until the next key/PTY/footer event. While Settings is open, poll also live-applies edits and arms a 50ms wake.
-- Clear buffer from the pane menu sends `ESC[2J ESC[3J ESC[H` into the VTE, then `^C` so the shell reprints the prompt without running a half-typed line. Do not send Ctrl+L; that chord belongs to the shell.
-- If the default `pwsh` profile cannot start (broken WindowsApps alias), `TermHub::spawn` falls back to Windows PowerShell, then cmd.
+- Clear buffer from the pane menu sends `ESC[2J ESC[3J ESC[H` into the VTE. If the last visible line looks like a prompt, it also writes `^C` so the shell reprints the prompt without running a half-typed line. A running foreground command is left alone. Do not send Ctrl+L; that chord belongs to the shell.
+- If the `pwsh` profile cannot start (broken WindowsApps alias), `TermHub::spawn` falls back to Windows PowerShell, then cmd. Other profiles do not fall back.
 - The desktop binary is `target/debug/involvex-term` (`cargo run -p desktop`). On Windows it is a GUI-subsystem exe (`windows_subsystem = "windows"`); helper `git` / `where.exe` / `opencode` use `CREATE_NO_WINDOW`. Rune does not load the exe icon for the live window — call `rune::set_app_icon` with `resources/icon.png` before `rune::run`. On Linux the GUI needs `libxkbcommon-x11-0`.
 - Chrome hotkeys come from `settings.hotkeys`. Ctrl+L / Ctrl+G / Ctrl+P and unmodified Tab stay with the shell even if remapped.
 

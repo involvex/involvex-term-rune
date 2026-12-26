@@ -226,8 +226,8 @@ fn current_ratio(st: &State, split_id: &str) -> Option<f64> {
 
 fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find::PaneHit]) -> El {
     let focused = s.focused_pane_id().as_deref() == Some(pane_id);
-    let bg = Color::srgb(parse_hex(&s.settings.theme.bg).unwrap_or(0x1e1e1e));
-    let fg = Color::srgb(parse_hex(&s.settings.theme.fg).unwrap_or(0xcccccc));
+    let bg = Color::srgb(parse_hex(&s.settings.theme.bg).unwrap_or(0x000000));
+    let fg = Color::srgb(parse_hex(&s.settings.theme.fg).unwrap_or(0x06d700));
     let font = term_font(s);
     let (cell_w, cell_h) = cell_size(s);
     let border = if focused {
@@ -393,7 +393,7 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
         if s.settings.terminal.scrollbar && snap.history_size > 0 {
             let track_h = (snap.rows as f32 * cell_h).max(1.0);
             let total = (snap.history_size + snap.rows) as f32;
-            let thumb_h = (track_h * snap.rows as f32 / total).max(12.0);
+            let thumb_h = (track_h * snap.rows as f32 / total).max(12.0).min(track_h);
             let max_off = snap.history_size.max(1) as f32;
             let travel = (track_h - thumb_h).max(0.0);
             let top = travel * (1.0 - snap.display_offset as f32 / max_off);

@@ -96,8 +96,8 @@ Schon da:
 
 | Fehler | Fix |
 | --- | --- |
-| Neue Tabs/Splits zeigten `(no shell)`, wenn `WindowsApps\pwsh.exe` ein nicht startbarer Alias war | `TermHub::spawn` fällt auf `powershell` / `cmd` zurück |
-| Clear buffer ließ den Prompt weg oder führte die aktuelle Zeile aus | VTE leeren, dann `^C` an die Shell; kein Ctrl+L |
+| Neue Tabs/Splits zeigten `(no shell)`, wenn `WindowsApps\pwsh.exe` ein nicht startbarer Alias war | `TermHub::spawn` fällt nur für das `pwsh`-Profil auf `powershell` / `cmd` zurück |
+| Clear buffer ließ den Prompt weg oder führte die aktuelle Zeile aus | VTE leeren; `^C` nur wenn die letzte Zeile wie ein Prompt aussieht; kein Ctrl+L |
 | Footer CPU/MEM blieb auf dem ersten Sample | Periodischer Status-Refresh umgeht `Latest::request_if_changed` |
 | Scrollbar-Thumb nicht ziehbar | Track mit Drag setzt `scroll_to_offset` |
 | Unfokussierter Block-Cursor unsichtbar | Hohler Rahmen |

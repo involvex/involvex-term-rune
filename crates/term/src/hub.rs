@@ -115,6 +115,15 @@ impl PaneHandle {
 
     pub fn clear_buffer(&self) {
         let mut g = self.inner.lock();
+        // Check the last visible line before wiping the VTE; the cleared snapshot has no prompt.
+        let at_prompt = g
+            .snapshot
+            .lines
+            .iter()
+            .rev()
+            .map(|line| line.text.trim_end())
+            .find(|text| !text.is_empty())
+            .is_some_and(|text| text.contains('>') || text.ends_with('$') || text.ends_with('#'));
         // MutexGuard does not split-borrow fields; rebind so parser + term can be borrowed together.
         let inner = &mut *g;
         inner
@@ -123,9 +132,11 @@ impl PaneHandle {
         g.selection = None;
         g.bump();
         drop(g);
-        // Cancel any half-typed line and let the shell reprint the prompt.
-        // Ctrl+C is the interrupt byte, not the chrome Ctrl+L chord.
-        let _ = self.write(b"\x03");
+        // Only cancel the line when the shell looks idle at a prompt. A running
+        // foreground command must keep running; Clear buffer then only wipes the VTE.
+        if at_prompt {
+            let _ = self.write(b"\x03");
+        }
     }
 
     pub fn cwd(&self) -> PathBuf {
@@ -213,7 +224,7 @@ impl PaneHandle {
         if target == current {
             return;
         }
-        let delta = target as i32 - current as i32;
+        let delta = (target as i64 - current as i64).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
         g.term.scroll_display(Scroll::Delta(delta));
         g.selection = None;
         g.bump();
@@ -514,12 +525,14 @@ impl TermHub {
         ) {
             Ok(handle) => handle,
             Err(first_err) => {
+                // Only the pwsh profile falls back. A missing custom, WSL, or cmd
+                // binary should stay failed instead of silently opening another shell.
+                if profile.id != "pwsh" {
+                    return Err(first_err);
+                }
                 let mut last_err = first_err;
                 let mut spawned = None;
-                for fallback_id in ["powershell", "cmd", "pwsh"] {
-                    if profile.id == fallback_id {
-                        continue;
-                    }
+                for fallback_id in ["powershell", "cmd"] {
                     let Some(fallback) = profiles.iter().find(|p| p.id == fallback_id) else {
                         continue;
                     };

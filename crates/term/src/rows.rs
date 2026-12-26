@@ -90,8 +90,8 @@ impl Dimensions for TermGeom {
     }
 }
 
-pub const DEFAULT_FG: Rgb8 = Rgb8::new(0xcc, 0xcc, 0xcc);
-pub const DEFAULT_BG: Rgb8 = Rgb8::new(0x1e, 0x1e, 0x1e);
+pub const DEFAULT_FG: Rgb8 = Rgb8::new(0x06, 0xd7, 0x00);
+pub const DEFAULT_BG: Rgb8 = Rgb8::new(0x00, 0x00, 0x00);
 
 /// Default cell colors from settings theme. ANSI named/indexed colors stay on the xterm palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -338,7 +338,10 @@ mod tests {
             .find(|r| r.start == 0)
             .expect("first run");
         assert_eq!(run.fg, Rgb8::new(0x07, 0xf2, 0x17));
-        assert_ne!(run.fg, DEFAULT_FG, "theme fg must replace hardcoded gray");
+        assert_ne!(
+            run.fg, DEFAULT_FG,
+            "theme fg must replace the default cell color"
+        );
         assert!(
             snap.lines[0].runs.iter().all(|r| r.bg.is_none()),
             "default background should stay unset so the pane fill can paint theme bg"

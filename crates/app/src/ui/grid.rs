@@ -313,24 +313,27 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
                 if let Some(handle) = st.hub.get(&pid_menu)
                     && let Some(text) = handle.selected_text()
                 {
-                    tx.copy(text);
+                    copy_text(st, tx, text);
                     handle.clear_selection();
                 } else {
                     tx.request_paste();
                 }
                 return;
             }
+            let hit = hit_at_point(st, &pid_menu, p.x, p.y);
             let (pane_w, pane_h) = st
                 .pane_pixels
                 .get(&pid_menu)
                 .copied()
                 .unwrap_or((320.0, 240.0));
             let menu_w = 176.0;
-            let menu_h = 232.0;
+            let extra = if hit.is_some() { 2 } else { 0 };
+            let menu_h = 232.0 + extra as f32 * 30.0;
             st.term_menu = Some(crate::TermMenu {
                 pane_id: pid_menu.clone(),
                 x: p.x.min((pane_w - menu_w).max(0.0)),
                 y: p.y.min((pane_h - menu_h).max(0.0)),
+                hit,
             });
         });
 
@@ -435,61 +438,82 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
     if let Some(menu) = &s.term_menu
         && menu.pane_id == pane_id
     {
-        grid = grid.child(context_menu(k, pane_id, menu.x, menu.y));
+        grid = grid.child(context_menu(k, pane_id, menu.x, menu.y, menu.hit.clone()));
     }
 
     grid
 }
 
-fn context_menu(k: &Kit, pane_id: &str, x: f32, y: f32) -> El {
+fn context_menu(k: &Kit, pane_id: &str, x: f32, y: f32, hit: Option<session::ContextHit>) -> El {
     let pid_copy = pane_id.to_string();
     let pid_paste = pane_id.to_string();
     let pid_all = pane_id.to_string();
     let pid_clear = pane_id.to_string();
-    col()
+    let mut menu = col()
         .key(format!("pane-{pane_id}-menu"))
         .absolute(x, y)
         .w(176.0)
         .fill(k.c.layer_02)
-        .border(1.0, k.c.border_muted)
-        .child(menu_item(k, "Copy", move |st, tx| {
-            if let Some(text) = st.hub.get(&pid_copy).and_then(|h| h.selected_text()) {
-                tx.copy(text);
-                if let Some(handle) = st.hub.get(&pid_copy) {
-                    handle.clear_selection();
-                }
+        .border(1.0, k.c.border_muted);
+    if let Some(hit) = hit {
+        let open_text = hit.text.clone();
+        let copy_text_hit = hit.text.clone();
+        menu = menu
+            .child(menu_item(
+                k,
+                session::open_label(hit.kind),
+                move |st, _tx| {
+                    let _ = session::open_target(&open_text);
+                    st.term_menu = None;
+                },
+            ))
+            .child(menu_item(
+                k,
+                session::copy_label(hit.kind),
+                move |st, tx| {
+                    copy_text(st, tx, copy_text_hit.clone());
+                    st.term_menu = None;
+                },
+            ));
+    }
+    menu.child(menu_item(k, "Copy", move |st, tx| {
+        if let Some(text) = st.hub.get(&pid_copy).and_then(|h| h.selected_text()) {
+            copy_text(st, tx, text);
+            if let Some(handle) = st.hub.get(&pid_copy) {
+                handle.clear_selection();
             }
-            st.term_menu = None;
-        }))
-        .child(menu_item(k, "Paste", move |st, tx| {
-            st.focus_pane(pid_paste.clone());
-            tx.request_paste();
-            st.term_menu = None;
-        }))
-        .child(menu_item(k, "Select all", move |st, _tx| {
-            if let Some(handle) = st.hub.get(&pid_all) {
-                handle.select_all_visible();
-            }
-            st.term_menu = None;
-        }))
-        .child(menu_item(k, "Clear buffer", move |st, _tx| {
-            if let Some(handle) = st.hub.get(&pid_clear) {
-                handle.clear_buffer();
-            }
-            st.term_menu = None;
-        }))
-        .child(menu_item(k, "Split right", |st, _tx| {
-            st.split_focused(SplitDir::Vertical);
-            st.term_menu = None;
-        }))
-        .child(menu_item(k, "Split down", |st, _tx| {
-            st.split_focused(SplitDir::Horizontal);
-            st.term_menu = None;
-        }))
-        .child(menu_item(k, "Close pane", |st, _tx| {
-            st.close_focused_pane();
-            st.term_menu = None;
-        }))
+        }
+        st.term_menu = None;
+    }))
+    .child(menu_item(k, "Paste", move |st, tx| {
+        st.focus_pane(pid_paste.clone());
+        tx.request_paste();
+        st.term_menu = None;
+    }))
+    .child(menu_item(k, "Select all", move |st, _tx| {
+        if let Some(handle) = st.hub.get(&pid_all) {
+            handle.select_all_visible();
+        }
+        st.term_menu = None;
+    }))
+    .child(menu_item(k, "Clear buffer", move |st, _tx| {
+        if let Some(handle) = st.hub.get(&pid_clear) {
+            handle.clear_buffer();
+        }
+        st.term_menu = None;
+    }))
+    .child(menu_item(k, "Split right", |st, _tx| {
+        st.split_focused(SplitDir::Vertical);
+        st.term_menu = None;
+    }))
+    .child(menu_item(k, "Split down", |st, _tx| {
+        st.split_focused(SplitDir::Horizontal);
+        st.term_menu = None;
+    }))
+    .child(menu_item(k, "Close pane", |st, _tx| {
+        st.close_focused_pane();
+        st.term_menu = None;
+    }))
 }
 
 fn menu_item(k: &Kit, label: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
@@ -502,6 +526,60 @@ fn menu_item(k: &Kit, label: &str, action: impl Fn(&mut State, &mut Tx) + 'stati
         .py(6.0)
         .hit()
         .on_press(action)
+}
+
+fn copy_text(st: &mut State, tx: &mut Tx, text: String) {
+    st.record_copy(&text);
+    tx.copy(text);
+}
+
+fn link_open_mod(tx: &Tx) -> bool {
+    let mods = tx.mods();
+    mods.ctrl || mods.cmd
+}
+
+fn cell_at(st: &State, pane_id: &str, x: f32, y: f32) -> Option<(usize, usize)> {
+    let handle = st.hub.get(pane_id)?;
+    let snap = handle.snapshot();
+    let (cw, ch) = cell_size(st);
+    let col = ((x / cw.max(1.0)).floor() as usize).min(snap.cols.saturating_sub(1));
+    let row = ((y / ch.max(1.0)).floor() as usize).min(snap.rows.saturating_sub(1));
+    Some((row, col))
+}
+
+fn selection_covers(sel: term::TermSelection, row: usize, col: usize) -> bool {
+    if sel.is_empty() {
+        return false;
+    }
+    let (a, b) = sel.normalized();
+    if row < a.row || row > b.row {
+        return false;
+    }
+    if a.row == b.row {
+        return col >= a.col && col <= b.col;
+    }
+    if row == a.row {
+        return col >= a.col;
+    }
+    if row == b.row {
+        return col <= b.col;
+    }
+    true
+}
+
+fn hit_at_point(st: &State, pane_id: &str, x: f32, y: f32) -> Option<session::ContextHit> {
+    let handle = st.hub.get(pane_id)?;
+    let (row, col) = cell_at(st, pane_id, x, y)?;
+    let snap = handle.snapshot();
+    let line = snap.lines.get(row).map(|l| l.text.as_str()).unwrap_or("");
+    let selection = handle.selection().and_then(|sel| {
+        if selection_covers(sel, row, col) {
+            handle.selected_text()
+        } else {
+            None
+        }
+    });
+    session::resolve_context_hit(line, col, selection.as_deref())
 }
 
 fn handle_drag(st: &mut State, pane_id: &str, drag: &Drag, tx: &mut Tx) {
@@ -518,6 +596,13 @@ fn handle_drag(st: &mut State, pane_id: &str, drag: &Drag, tx: &mut Tx) {
     };
     match drag.phase {
         Phase::Down => {
+            if link_open_mod(tx)
+                && let Some(hit) = hit_at_point(st, pane_id, drag.x, drag.y)
+            {
+                let _ = session::open_target(&hit.text);
+                handle.clear_selection();
+                return;
+            }
             let pos = cell(drag.x, drag.y);
             if drag.clicks >= 3 {
                 handle.select_line(pos.row);
@@ -541,7 +626,7 @@ fn handle_drag(st: &mut State, pane_id: &str, drag: &Drag, tx: &mut Tx) {
             if st.settings.terminal.copy_on_select
                 && let Some(text) = handle.selected_text()
             {
-                tx.copy(text);
+                copy_text(st, tx, text);
                 handle.clear_selection();
             }
         }
@@ -748,7 +833,7 @@ fn handle_term_key(st: &mut State, pane_id: &str, ev: &KeyEvent, tx: &mut Tx) ->
     if matches!(ev.key, Key::Command('c')) && ev.mods.cmd && !ev.mods.alt {
         if ev.mods.shift || handle.selected_text().is_some() {
             if let Some(sel) = handle.selected_text() {
-                tx.copy(sel);
+                copy_text(st, tx, sel);
                 handle.clear_selection();
             }
             return true;

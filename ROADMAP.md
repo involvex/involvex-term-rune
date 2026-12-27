@@ -13,7 +13,6 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 ## Done
 
-- [x] Clipboard history ring (`Ctrl+Shift+V`) + pane-menu Paste from history; `clipboardPersist` opt-in; shared `shell-memory.json` keeps `clipboardRing`
 - [x] Single-instance argv (`sp` / `nt`) for `@involvex/term` CLI
 - [x] Phase 1 feel-gate: Windows GUI vs Windows Terminal on 26.12.2026; confirmed failures fixed (`docs/AUDIT-phase1.md`)
 - [x] Daily-driver defaults for fresh installs: green-on-black (`#06D700`), start `D:\repos`, copy-on-select; existing `settings.json` unchanged
@@ -34,7 +33,7 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 - [x] Snippet editor UI in Settings (add/remove, Enter, persist to settings.json)
 - [x] Palette “Add snippet: …” templates (Git, Bun, OpenCode, Docker)
 - [x] Shell memory (OSC 633 + app writes) in the palette — recent commands / dirs via `shell-memory.json`
-- [x] Clipboard history ring in `shell-memory.json` (`clipboardRing`; persist opt-in)
+- [x] Clipboard history ring (`Ctrl+Shift+V`) + pane-menu Paste from history + right-click / Ctrl+click URL and path Open/Copy
 
 ## Out of scope (for now)
 

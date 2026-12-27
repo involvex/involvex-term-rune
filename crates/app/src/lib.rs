@@ -121,6 +121,7 @@ pub enum PaletteAction {
     OpenFind,
     OpenSnippets,
     AddSnippetTemplate(String),
+    PasteClipboard(String),
 }
 
 pub struct SnippetEdit {
@@ -512,6 +513,7 @@ pub struct State {
     pub hotkey_recorders: HashMap<String, ShortcutRecorderState>,
     pub quake_recorder: ShortcutRecorderState,
     pub palette_open: bool,
+    pub palette_clipboard: bool,
     pub palette_query: TextEdit,
     pub palette_index: usize,
     pub palette_mru: Vec<String>,
@@ -524,6 +526,7 @@ pub struct State {
     pub find_match_i: usize,
     pub find_pane_id: Option<String>,
     pub shell_memory: session::ShellMemoryState,
+    pub clipboard_ring: Vec<String>,
     bootstrapped: bool,
     status_tick: f64,
     pub pane_revision: u64,
@@ -547,6 +550,7 @@ pub struct TermMenu {
     pub pane_id: String,
     pub x: f32,
     pub y: f32,
+    pub hit: Option<session::ContextHit>,
 }
 
 #[derive(Debug, Clone)]
@@ -570,7 +574,11 @@ impl Default for State {
         };
         let focused = tabs.first().map(|t| first_leaf_id(&t.root).to_string());
         let settings = loaded.settings;
-        let clipboard_persist = settings.terminal.clipboard_persist;
+        let clipboard_ring = if settings.terminal.clipboard_persist {
+            session::load_clipboard_ring(&session::clipboard_ring_path()).entries
+        } else {
+            Vec::new()
+        };
         #[allow(clippy::arc_with_non_send_sync)]
         let hub = Arc::new(TermHub::new());
         hub.set_theme_colors(term::ThemeColors::from_hex(
@@ -648,6 +656,7 @@ impl Default for State {
             settings_section: SettingsSection::Appearance,
             settings_note: String::new(),
             palette_open: false,
+            palette_clipboard: false,
             palette_query: TextEdit::new(""),
             palette_index: 0,
             palette_mru: session::load_palette_mru(&session::palette_mru_path()),
@@ -659,11 +668,8 @@ impl Default for State {
             find_regex: false,
             find_match_i: 0,
             find_pane_id: None,
-            shell_memory: {
-                let mut memory = session::load_shell_memory(&session::shell_memory_path());
-                session::apply_clipboard_persist(&mut memory, clipboard_persist);
-                memory
-            },
+            shell_memory: session::load_shell_memory(&session::shell_memory_path()),
+            clipboard_ring,
             bootstrapped: false,
             status_tick: -1.0,
             pane_revision: 0,
@@ -854,6 +860,7 @@ impl State {
     }
 
     pub fn open_palette(&mut self) {
+        self.palette_clipboard = false;
         self.palette_open = true;
         self.palette_query = TextEdit::new("");
         self.palette_index = 0;
@@ -865,10 +872,47 @@ impl State {
         self.request_palette_refresh();
     }
 
-    pub fn close_palette(&mut self) {
-        self.palette_open = false;
+    pub fn open_clipboard_history(&mut self) {
+        self.palette_clipboard = true;
+        self.palette_open = true;
         self.palette_query = TextEdit::new("");
         self.palette_index = 0;
+    }
+
+    pub fn close_palette(&mut self) {
+        self.palette_open = false;
+        self.palette_clipboard = false;
+        self.palette_query = TextEdit::new("");
+        self.palette_index = 0;
+    }
+
+    pub fn record_copy(&mut self, text: &str) {
+        session::record_clipboard(&mut self.clipboard_ring, text);
+        self.persist_clipboard_ring();
+    }
+
+    pub fn persist_clipboard_ring(&self) {
+        if self.settings.terminal.clipboard_persist {
+            let state = session::ClipboardRingState {
+                version: 1,
+                entries: self.clipboard_ring.clone(),
+            };
+            let _ = session::save_clipboard_ring(&session::clipboard_ring_path(), &state);
+        } else {
+            session::clear_persisted_clipboard_ring(&session::clipboard_ring_path());
+        }
+    }
+
+    pub fn sync_clipboard_persist(&mut self) {
+        if self.settings.terminal.clipboard_persist {
+            if self.clipboard_ring.is_empty() {
+                self.clipboard_ring =
+                    session::load_clipboard_ring(&session::clipboard_ring_path()).entries;
+            }
+            self.persist_clipboard_ring();
+        } else {
+            session::clear_persisted_clipboard_ring(&session::clipboard_ring_path());
+        }
     }
 
     pub fn open_find(&mut self) {
@@ -955,8 +999,10 @@ impl State {
         let Some(item) = rows.into_iter().find(|c| c.id == id) else {
             return;
         };
-        self.palette_mru =
-            session::remember_palette_command(&session::palette_mru_path(), &item.id);
+        if !self.palette_clipboard {
+            self.palette_mru =
+                session::remember_palette_command(&session::palette_mru_path(), &item.id);
+        }
         let action = item.action;
         self.close_palette();
         self.run_palette_action(action);
@@ -1009,6 +1055,11 @@ impl State {
             PaletteAction::AddSnippetTemplate(template_id) => {
                 if self.add_snippet_from_template_id(&template_id) {
                     self.persist_settings();
+                }
+            }
+            PaletteAction::PasteClipboard(text) => {
+                if let Some(id) = self.focused_pane_id() {
+                    crate::ui::grid::paste_into(self, &id, &text);
                 }
             }
             PaletteAction::GitCheckout(branch) => {
@@ -1518,36 +1569,7 @@ impl State {
     }
 
     pub fn persist_shell_memory(&self) {
-        let _ = session::save_shell_memory(
-            &session::shell_memory_path(),
-            &self.shell_memory,
-            self.settings.terminal.clipboard_persist,
-        );
-    }
-
-    /// Record a copy or system-clipboard paste. Persists the ring only when opted in.
-    pub fn record_clipboard_text(&mut self, text: &str) {
-        session::record_clipboard(&mut self.shell_memory, text);
-        if self.settings.terminal.clipboard_persist {
-            self.persist_shell_memory();
-        }
-    }
-
-    /// Cycle the app clipboard ring into the focused pane (`Ctrl+Shift+V`).
-    pub fn paste_clipboard_history(&mut self) {
-        let Some(text) = session::cycle_clipboard(&mut self.shell_memory) else {
-            return;
-        };
-        let Some(id) = self.focused_pane_id() else {
-            return;
-        };
-        crate::ui::grid::paste_history_into(self, &id, &text);
-    }
-
-    /// Live-apply the persist toggle: keep the session ring, write or drop disk.
-    pub fn apply_clipboard_persist_setting(&mut self) {
-        self.persist_shell_memory();
-        self.persist_settings();
+        let _ = session::save_shell_memory(&session::shell_memory_path(), &self.shell_memory);
     }
 
     pub fn close_tab(&mut self, index: usize) {
@@ -2195,7 +2217,7 @@ mod tests {
                 version: 1,
                 recent_dirs: Vec::new(),
                 recent_commands: vec!["cargo test".into(), "git status".into()],
-                ..Default::default()
+                clipboard_ring: Vec::new(),
             },
             ..State::default()
         };
@@ -2211,6 +2233,78 @@ mod tests {
                 PaletteAction::WriteRecentCommand(s) if s == "cargo test"
             )
         }));
+    }
+
+    #[test]
+    fn paste_history_opens_clipboard_palette() {
+        let mut state = State {
+            bootstrapped: true,
+            clipboard_ring: vec!["older clip".into(), "newer clip".into()],
+            ..State::default()
+        };
+        state.open_clipboard_history();
+        assert!(state.palette_open);
+        assert!(state.palette_clipboard);
+        let catalog = crate::ui::palette::catalog(&state);
+        assert_eq!(catalog.len(), 2);
+        assert!(matches!(
+            &catalog[0].action,
+            PaletteAction::PasteClipboard(s) if s == "older clip"
+        ));
+        state.close_palette();
+        assert!(!state.palette_open);
+        assert!(!state.palette_clipboard);
+    }
+
+    #[test]
+    fn copy_records_clipboard_ring() {
+        let mut state = State {
+            bootstrapped: true,
+            clipboard_ring: Vec::new(),
+            ..State::default()
+        };
+        state.settings.terminal.clipboard_persist = false;
+        state.record_copy("alpha");
+        state.record_copy("beta");
+        state.record_copy("alpha");
+        assert_eq!(state.clipboard_ring, vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn paste_records_clipboard_ring() {
+        let mut state = State {
+            bootstrapped: false,
+            clipboard_ring: Vec::new(),
+            spawn_cli_panes: true,
+            ..State::default()
+        };
+        state.settings.terminal.clipboard_persist = false;
+        state.ensure_shells();
+        let pane_id = state.focused_pane_id().expect("focused pane");
+        crate::ui::grid::paste_into(&mut state, &pane_id, "pasted clip");
+        assert_eq!(state.clipboard_ring, vec!["pasted clip"]);
+    }
+
+    #[test]
+    fn pane_menu_shows_history_paste_when_ring_has_items() {
+        let mut state = State {
+            bootstrapped: true,
+            clipboard_ring: vec!["copied".into()],
+            ..State::default()
+        };
+        let pane_id = state
+            .focused_pane_id()
+            .unwrap_or_else(|| "pane-1".to_string());
+        state.term_menu = Some(TermMenu {
+            pane_id,
+            x: 8.0,
+            y: 8.0,
+            hit: None,
+        });
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("term-menu-Paste").is_some());
+        assert!(rt.find("term-menu-Paste from history").is_some());
     }
 
     fn ctrl() -> Mods {
@@ -2261,64 +2355,6 @@ mod tests {
             rt.state.palette_open,
             "Ctrl+Shift+P remains the palette shortcut"
         );
-    }
-
-    #[test]
-    fn paste_history_hotkey_cycles_the_ring() {
-        let mut state = State {
-            bootstrapped: true,
-            ..State::default()
-        };
-        state.settings.hotkeys = session::default_hotkeys();
-        state.shell_memory.clipboard_ring.clear();
-        session::record_clipboard(&mut state.shell_memory, "alpha");
-        session::record_clipboard(&mut state.shell_memory, "beta");
-        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
-        rt.frame(0.0);
-        send(
-            &mut rt,
-            Key::Command('v'),
-            Mods {
-                shift: true,
-                cmd: true,
-                ctrl: true,
-                ..Mods::NONE
-            },
-        );
-        assert_eq!(rt.state.shell_memory.clip_cycle, 0);
-        send(
-            &mut rt,
-            Key::Command('v'),
-            Mods {
-                shift: true,
-                cmd: true,
-                ctrl: true,
-                ..Mods::NONE
-            },
-        );
-        assert_eq!(rt.state.shell_memory.clip_cycle, 1);
-        assert!(!rt.state.palette_open);
-    }
-
-    #[test]
-    fn pane_menu_shows_history_paste_when_ring_has_items() {
-        let mut state = State {
-            bootstrapped: true,
-            ..State::default()
-        };
-        session::record_clipboard(&mut state.shell_memory, "copied");
-        let pane_id = state
-            .focused_pane_id()
-            .unwrap_or_else(|| "pane-1".to_string());
-        state.term_menu = Some(TermMenu {
-            pane_id,
-            x: 8.0,
-            y: 8.0,
-        });
-        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
-        rt.frame(0.0);
-        assert!(rt.find("term-menu-Paste").is_some());
-        assert!(rt.find("term-menu-Paste from history").is_some());
     }
 
     #[test]

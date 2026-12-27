@@ -403,7 +403,7 @@ fn terminal_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             s.settings.terminal.clipboard_persist,
             |st| {
                 st.settings.terminal.clipboard_persist = !st.settings.terminal.clipboard_persist;
-                st.apply_clipboard_persist_setting();
+                st.sync_clipboard_persist();
             },
             "clipboard-persist",
         ))

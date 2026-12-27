@@ -55,7 +55,7 @@
 ## Learned workspace facts
 
 - Product settings/session share `~/.involvex-term/` with the Electron app during overlap.
-- Shell memory lives at `~/.involvex-term/shell-memory.json` (recent dirs/commands). Clipboard history lives at `~/.involvex-term/clipboard-ring.json` and is written only when `terminal.clipboardPersist` is on.
+- Shell memory lives at `~/.involvex-term/shell-memory.json` (recent dirs/commands). Clipboard history lives at `~/.involvex-term/clipboard-ring.json` and is written only when `terminal.clipboardPersist` is on. A Rune save still round-trips Electron `clipboardRing` in `shell-memory.json`.
 - VTE is `alacritty_terminal` 0.25; PTY is `portable-pty` 0.9 (ConPTY on Windows).
 - Panic/crash logs go to `~/.involvex-term/logs/crash-<millis>.log`.
 - Closing the window drops `TermHub`, which kills ConPTY children, joins reader threads, and waits.

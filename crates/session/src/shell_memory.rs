@@ -1,5 +1,7 @@
 //! Machine-local shell memory: recent directories + recent commands.
 //! Lives at `~/.involvex-term/shell-memory.json` (shared with Electron; no gist sync).
+//! Rune's live clipboard history is `clipboard-ring.json`. This file still
+//! round-trips Electron `clipboardRing` so a Rune save does not drop it.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -18,6 +20,13 @@ pub struct ShellMemoryState {
     pub recent_dirs: Vec<String>,
     #[serde(default, rename = "recentCommands")]
     pub recent_commands: Vec<String>,
+    /// Electron overlap key. Rune does not use this as the live ring.
+    #[serde(
+        default,
+        rename = "clipboardRing",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub clipboard_ring: Vec<String>,
 }
 
 pub fn shell_memory_path() -> PathBuf {
@@ -68,6 +77,12 @@ pub fn load_shell_memory(path: &Path) -> ShellMemoryState {
         .filter(|c| !c.trim().is_empty())
         .take(RECENT_COMMANDS_CAP)
         .collect();
+    raw.clipboard_ring = raw
+        .clipboard_ring
+        .into_iter()
+        .filter(|c| !c.trim().is_empty())
+        .take(super::clipboard_ring::CLIPBOARD_RING_CAP)
+        .collect();
     raw
 }
 
@@ -87,6 +102,13 @@ pub fn save_shell_memory(path: &Path, state: &ShellMemoryState) -> std::io::Resu
             .recent_commands
             .iter()
             .take(RECENT_COMMANDS_CAP)
+            .cloned()
+            .collect(),
+        clipboard_ring: state
+            .clipboard_ring
+            .iter()
+            .filter(|c| !c.trim().is_empty())
+            .take(super::clipboard_ring::CLIPBOARD_RING_CAP)
             .cloned()
             .collect(),
     };
@@ -220,5 +242,22 @@ mod tests {
         save_shell_memory(&path, &loaded).unwrap();
         let again = load_shell_memory(&path);
         assert_eq!(again.version, 1);
+    }
+
+    #[test]
+    fn save_preserves_electron_clipboard_ring() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("shell-memory.json");
+        fs::write(
+            &path,
+            r#"{"version":1,"recentDirs":[],"recentCommands":["bun test"],"clipboardRing":["from-electron"]}"#,
+        )
+        .unwrap();
+        let loaded = load_shell_memory(&path);
+        assert_eq!(loaded.clipboard_ring, vec!["from-electron".to_string()]);
+        save_shell_memory(&path, &loaded).unwrap();
+        let again = load_shell_memory(&path);
+        assert_eq!(again.clipboard_ring, vec!["from-electron".to_string()]);
+        assert_eq!(again.recent_commands, vec!["bun test".to_string()]);
     }
 }

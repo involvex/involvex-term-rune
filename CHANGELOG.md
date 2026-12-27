@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+- feat: round-trip Electron clipboardRing and add pane-menu Paste from history
+
 ## [0.1.0] - 2026-12-26
 
 ### Features

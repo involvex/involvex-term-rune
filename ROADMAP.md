@@ -33,7 +33,7 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 - [x] Snippet editor UI in Settings (add/remove, Enter, persist to settings.json)
 - [x] Palette “Add snippet: …” templates (Git, Bun, OpenCode, Docker)
 - [x] Shell memory (OSC 633 + app writes) in the palette — recent commands / dirs via `shell-memory.json`
-- [x] Clipboard history ring (`Ctrl+Shift+V`) + right-click / Ctrl+click URL and path Open/Copy
+- [x] Clipboard history ring (`Ctrl+Shift+V`) + pane-menu Paste from history + right-click / Ctrl+click URL and path Open/Copy
 
 ## Out of scope (for now)
 

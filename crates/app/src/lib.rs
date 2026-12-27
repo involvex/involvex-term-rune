@@ -2217,6 +2217,7 @@ mod tests {
                 version: 1,
                 recent_dirs: Vec::new(),
                 recent_commands: vec!["cargo test".into(), "git status".into()],
+                clipboard_ring: Vec::new(),
             },
             ..State::default()
         };
@@ -2267,6 +2268,43 @@ mod tests {
         state.record_copy("beta");
         state.record_copy("alpha");
         assert_eq!(state.clipboard_ring, vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn paste_records_clipboard_ring() {
+        let mut state = State {
+            bootstrapped: false,
+            clipboard_ring: Vec::new(),
+            spawn_cli_panes: true,
+            ..State::default()
+        };
+        state.settings.terminal.clipboard_persist = false;
+        state.ensure_shells();
+        let pane_id = state.focused_pane_id().expect("focused pane");
+        crate::ui::grid::paste_into(&mut state, &pane_id, "pasted clip");
+        assert_eq!(state.clipboard_ring, vec!["pasted clip"]);
+    }
+
+    #[test]
+    fn pane_menu_shows_history_paste_when_ring_has_items() {
+        let mut state = State {
+            bootstrapped: true,
+            clipboard_ring: vec!["copied".into()],
+            ..State::default()
+        };
+        let pane_id = state
+            .focused_pane_id()
+            .unwrap_or_else(|| "pane-1".to_string());
+        state.term_menu = Some(TermMenu {
+            pane_id,
+            x: 8.0,
+            y: 8.0,
+            hit: None,
+        });
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("term-menu-Paste").is_some());
+        assert!(rt.find("term-menu-Paste from history").is_some());
     }
 
     fn ctrl() -> Mods {

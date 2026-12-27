@@ -327,7 +327,10 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
                 .copied()
                 .unwrap_or((320.0, 240.0));
             let menu_w = 176.0;
-            let extra = if hit.is_some() { 2 } else { 0 };
+            let mut extra = if hit.is_some() { 2 } else { 0 };
+            if !st.clipboard_ring.is_empty() {
+                extra += 1;
+            }
             let menu_h = 232.0 + extra as f32 * 30.0;
             st.term_menu = Some(crate::TermMenu {
                 pane_id: pid_menu.clone(),
@@ -438,17 +441,33 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
     if let Some(menu) = &s.term_menu
         && menu.pane_id == pane_id
     {
-        grid = grid.child(context_menu(k, pane_id, menu.x, menu.y, menu.hit.clone()));
+        grid = grid.child(context_menu(
+            k,
+            s,
+            pane_id,
+            menu.x,
+            menu.y,
+            menu.hit.clone(),
+        ));
     }
 
     grid
 }
 
-fn context_menu(k: &Kit, pane_id: &str, x: f32, y: f32, hit: Option<session::ContextHit>) -> El {
+fn context_menu(
+    k: &Kit,
+    s: &State,
+    pane_id: &str,
+    x: f32,
+    y: f32,
+    hit: Option<session::ContextHit>,
+) -> El {
     let pid_copy = pane_id.to_string();
     let pid_paste = pane_id.to_string();
+    let pid_history = pane_id.to_string();
     let pid_all = pane_id.to_string();
     let pid_clear = pane_id.to_string();
+    let show_history = !s.clipboard_ring.is_empty();
     let mut menu = col()
         .key(format!("pane-{pane_id}-menu"))
         .absolute(x, y)
@@ -476,21 +495,29 @@ fn context_menu(k: &Kit, pane_id: &str, x: f32, y: f32, hit: Option<session::Con
                 },
             ));
     }
-    menu.child(menu_item(k, "Copy", move |st, tx| {
-        if let Some(text) = st.hub.get(&pid_copy).and_then(|h| h.selected_text()) {
-            copy_text(st, tx, text);
-            if let Some(handle) = st.hub.get(&pid_copy) {
-                handle.clear_selection();
+    menu = menu
+        .child(menu_item(k, "Copy", move |st, tx| {
+            if let Some(text) = st.hub.get(&pid_copy).and_then(|h| h.selected_text()) {
+                copy_text(st, tx, text);
+                if let Some(handle) = st.hub.get(&pid_copy) {
+                    handle.clear_selection();
+                }
             }
-        }
-        st.term_menu = None;
-    }))
-    .child(menu_item(k, "Paste", move |st, tx| {
-        st.focus_pane(pid_paste.clone());
-        tx.request_paste();
-        st.term_menu = None;
-    }))
-    .child(menu_item(k, "Select all", move |st, _tx| {
+            st.term_menu = None;
+        }))
+        .child(menu_item(k, "Paste", move |st, tx| {
+            st.focus_pane(pid_paste.clone());
+            tx.request_paste();
+            st.term_menu = None;
+        }));
+    if show_history {
+        menu = menu.child(menu_item(k, "Paste from history", move |st, _tx| {
+            st.focus_pane(pid_history.clone());
+            st.open_clipboard_history();
+            st.term_menu = None;
+        }));
+    }
+    menu.child(menu_item(k, "Select all", move |st, _tx| {
         if let Some(handle) = st.hub.get(&pid_all) {
             handle.select_all_visible();
         }
@@ -634,18 +661,23 @@ fn handle_drag(st: &mut State, pane_id: &str, drag: &Drag, tx: &mut Tx) {
 }
 
 pub(crate) fn paste_into(st: &mut State, pane_id: &str, text: &str) {
-    let Some(handle) = st.hub.get(pane_id) else {
-        return;
-    };
-    handle.scroll_to_bottom();
     let plain = text.replace("\r\n", "\n").replace('\r', "\n");
-    if handle.bracketed_paste() {
-        let mut bytes = b"\x1b[200~".to_vec();
-        bytes.extend(plain.replace('\n', "\r").as_bytes());
-        bytes.extend(b"\x1b[201~");
-        let _ = handle.write(&bytes);
-    } else {
-        let _ = handle.write(plain.replace('\n', "\r").as_bytes());
+    {
+        let Some(handle) = st.hub.get(pane_id) else {
+            return;
+        };
+        handle.scroll_to_bottom();
+        if handle.bracketed_paste() {
+            let mut bytes = b"\x1b[200~".to_vec();
+            bytes.extend(plain.replace('\n', "\r").as_bytes());
+            bytes.extend(b"\x1b[201~");
+            let _ = handle.write(&bytes);
+        } else {
+            let _ = handle.write(plain.replace('\n', "\r").as_bytes());
+        }
+    }
+    if !plain.trim().is_empty() {
+        st.record_copy(&plain);
     }
 }
 

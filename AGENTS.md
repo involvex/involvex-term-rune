@@ -46,7 +46,7 @@
 
 ## Current work
 
-- Phase 1 feel-gate is done (`docs/AUDIT-phase1.md`). Single-instance argv (`sp` / `nt`) is wired for the Rune desktop. Tray, quake, plugins loader, Gist sync, updater, and Explorer stay Later. See `ROADMAP.md`. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
+- Phase 1 feel-gate is done (`docs/AUDIT-phase1.md`). Single-instance argv (`sp` / `nt`) and the clipboard history ring are wired. Tray, quake, plugins loader, Gist sync, updater, and Explorer stay Later. See `ROADMAP.md`. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
 
 ## Learned preferences
 
@@ -55,7 +55,7 @@
 ## Learned workspace facts
 
 - Product settings/session share `~/.involvex-term/` with the Electron app during overlap.
-- Shell memory lives at `~/.involvex-term/shell-memory.json` (recent dirs/commands; clipboard ring still Later).
+- Shell memory lives at `~/.involvex-term/shell-memory.json` (recent dirs/commands plus optional `clipboardRing`). The ring is session-local unless `terminal.clipboardPersist` is on. `Ctrl+Shift+V` walks older clips and must not bind Win+V.
 - VTE is `alacritty_terminal` 0.25; PTY is `portable-pty` 0.9 (ConPTY on Windows).
 - Panic/crash logs go to `~/.involvex-term/logs/crash-<millis>.log`.
 - Closing the window drops `TermHub`, which kills ConPTY children, joins reader threads, and waits.

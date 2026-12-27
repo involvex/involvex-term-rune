@@ -14,6 +14,7 @@ Desktop-first MVP:
 - Reads/writes `~/.involvex-term/settings.json` and `session.json` (unknown keys kept)
 - In-app Settings (`⚙` or Ctrl+,): Appearance, Terminal (snippets), Status, Agent
 - Command palette (`⌘P` or Ctrl+Shift+P): tabs, splits, OpenCode, Run/Add snippets, recent commands/dirs (OSC 633), git checkout
+- Clipboard history ring: copies and pastes stay in session memory; `Ctrl+Shift+V` walks older clips; persist across restarts is opt-in (`terminal.clipboardPersist`)
 - Single desktop instance: `involvex-term sp` / `nt` (and `@involvex/term`) open a split or tab in the running window
 - Panic/crash logs in `~/.involvex-term/logs/`
 

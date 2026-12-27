@@ -310,11 +310,16 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
             st.focus_pane(pid_menu.clone());
             if tx.mods().shift {
                 st.term_menu = None;
-                if let Some(handle) = st.hub.get(&pid_menu)
-                    && let Some(text) = handle.selected_text()
-                {
+                let copied = st
+                    .hub
+                    .get(&pid_menu)
+                    .and_then(|handle| handle.selected_text());
+                if let Some(text) = copied {
+                    st.record_clipboard_text(&text);
                     tx.copy(text);
-                    handle.clear_selection();
+                    if let Some(handle) = st.hub.get(&pid_menu) {
+                        handle.clear_selection();
+                    }
                 } else {
                     tx.request_paste();
                 }
@@ -326,7 +331,12 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
                 .copied()
                 .unwrap_or((320.0, 240.0));
             let menu_w = 176.0;
-            let menu_h = 232.0;
+            let extra = if st.shell_memory.clipboard_ring.is_empty() {
+                0.0
+            } else {
+                30.0
+            };
+            let menu_h = 232.0 + extra;
             st.term_menu = Some(crate::TermMenu {
                 pane_id: pid_menu.clone(),
                 x: p.x.min((pane_w - menu_w).max(0.0)),
@@ -435,18 +445,19 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
     if let Some(menu) = &s.term_menu
         && menu.pane_id == pane_id
     {
-        grid = grid.child(context_menu(k, pane_id, menu.x, menu.y));
+        grid = grid.child(context_menu(k, s, pane_id, menu.x, menu.y));
     }
 
     grid
 }
 
-fn context_menu(k: &Kit, pane_id: &str, x: f32, y: f32) -> El {
+fn context_menu(k: &Kit, s: &State, pane_id: &str, x: f32, y: f32) -> El {
     let pid_copy = pane_id.to_string();
     let pid_paste = pane_id.to_string();
+    let pid_history = pane_id.to_string();
     let pid_all = pane_id.to_string();
     let pid_clear = pane_id.to_string();
-    col()
+    let mut menu = col()
         .key(format!("pane-{pane_id}-menu"))
         .absolute(x, y)
         .w(176.0)
@@ -454,6 +465,7 @@ fn context_menu(k: &Kit, pane_id: &str, x: f32, y: f32) -> El {
         .border(1.0, k.c.border_muted)
         .child(menu_item(k, "Copy", move |st, tx| {
             if let Some(text) = st.hub.get(&pid_copy).and_then(|h| h.selected_text()) {
+                st.record_clipboard_text(&text);
                 tx.copy(text);
                 if let Some(handle) = st.hub.get(&pid_copy) {
                     handle.clear_selection();
@@ -465,31 +477,38 @@ fn context_menu(k: &Kit, pane_id: &str, x: f32, y: f32) -> El {
             st.focus_pane(pid_paste.clone());
             tx.request_paste();
             st.term_menu = None;
-        }))
-        .child(menu_item(k, "Select all", move |st, _tx| {
-            if let Some(handle) = st.hub.get(&pid_all) {
-                handle.select_all_visible();
-            }
+        }));
+    if !s.shell_memory.clipboard_ring.is_empty() {
+        menu = menu.child(menu_item(k, "Paste from history", move |st, _tx| {
+            st.focus_pane(pid_history.clone());
+            st.paste_clipboard_history();
             st.term_menu = None;
-        }))
-        .child(menu_item(k, "Clear buffer", move |st, _tx| {
-            if let Some(handle) = st.hub.get(&pid_clear) {
-                handle.clear_buffer();
-            }
-            st.term_menu = None;
-        }))
-        .child(menu_item(k, "Split right", |st, _tx| {
-            st.split_focused(SplitDir::Vertical);
-            st.term_menu = None;
-        }))
-        .child(menu_item(k, "Split down", |st, _tx| {
-            st.split_focused(SplitDir::Horizontal);
-            st.term_menu = None;
-        }))
-        .child(menu_item(k, "Close pane", |st, _tx| {
-            st.close_focused_pane();
-            st.term_menu = None;
-        }))
+        }));
+    }
+    menu.child(menu_item(k, "Select all", move |st, _tx| {
+        if let Some(handle) = st.hub.get(&pid_all) {
+            handle.select_all_visible();
+        }
+        st.term_menu = None;
+    }))
+    .child(menu_item(k, "Clear buffer", move |st, _tx| {
+        if let Some(handle) = st.hub.get(&pid_clear) {
+            handle.clear_buffer();
+        }
+        st.term_menu = None;
+    }))
+    .child(menu_item(k, "Split right", |st, _tx| {
+        st.split_focused(SplitDir::Vertical);
+        st.term_menu = None;
+    }))
+    .child(menu_item(k, "Split down", |st, _tx| {
+        st.split_focused(SplitDir::Horizontal);
+        st.term_menu = None;
+    }))
+    .child(menu_item(k, "Close pane", |st, _tx| {
+        st.close_focused_pane();
+        st.term_menu = None;
+    }))
 }
 
 fn menu_item(k: &Kit, label: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
@@ -541,6 +560,7 @@ fn handle_drag(st: &mut State, pane_id: &str, drag: &Drag, tx: &mut Tx) {
             if st.settings.terminal.copy_on_select
                 && let Some(text) = handle.selected_text()
             {
+                st.record_clipboard_text(&text);
                 tx.copy(text);
                 handle.clear_selection();
             }
@@ -549,8 +569,29 @@ fn handle_drag(st: &mut State, pane_id: &str, drag: &Drag, tx: &mut Tx) {
 }
 
 pub(crate) fn paste_into(st: &mut State, pane_id: &str, text: &str) {
+    write_paste(st, pane_id, text);
+    session::reset_clipboard_cycle(&mut st.shell_memory);
+    if !text.trim().is_empty() {
+        st.record_clipboard_text(text);
+    }
+}
+
+/// Walk-paste from the ring. Does not re-record (that would reset the cycle).
+pub(crate) fn paste_history_into(st: &mut State, pane_id: &str, text: &str) {
+    let erase_len = st.shell_memory.history_paste_len;
+    if erase_len > 0
+        && let Some(handle) = st.hub.get(pane_id)
+    {
+        handle.scroll_to_bottom();
+        let _ = handle.write(&vec![0x08; erase_len]);
+    }
+    let written = write_paste(st, pane_id, text);
+    st.shell_memory.history_paste_len = written;
+}
+
+fn write_paste(st: &mut State, pane_id: &str, text: &str) -> usize {
     let Some(handle) = st.hub.get(pane_id) else {
-        return;
+        return 0;
     };
     handle.scroll_to_bottom();
     let plain = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -562,6 +603,7 @@ pub(crate) fn paste_into(st: &mut State, pane_id: &str, text: &str) {
     } else {
         let _ = handle.write(plain.replace('\n', "\r").as_bytes());
     }
+    plain.chars().count()
 }
 
 fn find_bg() -> Color {
@@ -748,6 +790,7 @@ fn handle_term_key(st: &mut State, pane_id: &str, ev: &KeyEvent, tx: &mut Tx) ->
     if matches!(ev.key, Key::Command('c')) && ev.mods.cmd && !ev.mods.alt {
         if ev.mods.shift || handle.selected_text().is_some() {
             if let Some(sel) = handle.selected_text() {
+                st.record_clipboard_text(&sel);
                 tx.copy(sel);
                 handle.clear_selection();
             }

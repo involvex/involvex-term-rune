@@ -211,9 +211,9 @@ pub fn dispatch(s: &mut State, ev: &KeyEvent) -> bool {
         "zoom-out" => s.zoom_font(-1.0),
         "zoom-reset" => s.zoom_reset(),
         "clear-buffer" => s.clear_focused_buffer(),
+        "paste-history" => s.paste_clipboard_history(),
         // Persist-only actions: consume the chord so it does not reach the shell.
-        "paste-history" | "mark-prompt" | "prev-mark" | "next-mark" | "check-updates"
-        | "toggle-app" => {}
+        "mark-prompt" | "prev-mark" | "next-mark" | "check-updates" | "toggle-app" => {}
         _ => return false,
     }
     true
@@ -293,5 +293,27 @@ mod tests {
                 ..Mods::NONE
             }
         )));
+    }
+
+    #[test]
+    fn default_paste_history_chord_matches() {
+        let mods = Mods {
+            cmd: true,
+            ctrl: true,
+            shift: true,
+            ..Mods::NONE
+        };
+        assert!(hotkey_matches(&ev(Key::Command('v'), mods), "Ctrl+Shift+V"));
+        assert!(!hotkey_matches(
+            &ev(
+                Key::Command('v'),
+                Mods {
+                    cmd: true,
+                    ctrl: true,
+                    ..Mods::NONE
+                }
+            ),
+            "Ctrl+Shift+V"
+        ));
     }
 }

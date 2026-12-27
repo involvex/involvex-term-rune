@@ -4,10 +4,12 @@
 
 pub mod agent;
 pub mod cli;
+pub mod clipboard_ring;
 pub mod crash;
 pub mod env_hooks;
 pub mod git;
 pub mod instance;
+pub mod open_target;
 pub mod palette;
 pub mod panes;
 pub mod process;
@@ -15,6 +17,7 @@ pub mod settings;
 pub mod shell_memory;
 pub mod snippets;
 pub mod sys;
+pub mod term_links;
 
 pub use agent::{
     FOOTER_LIMIT, OpencodeSession, OpencodeStatus, get_opencode_status, interrupt_bytes,
@@ -23,6 +26,11 @@ pub use agent::{
 pub use cli::{
     CliCommand, SplitDirection, absolutize_cli_args, decode_ipc_argv, encode_ipc_argv,
     parse_cli_args,
+};
+pub use clipboard_ring::{
+    CLIPBOARD_ENTRY_MAX_BYTES, CLIPBOARD_RING_CAP, ClipboardRingState,
+    clear_persisted_clipboard_ring, clipboard_ring_path, list_clipboard_ring, load_clipboard_ring,
+    record_clipboard, save_clipboard_ring,
 };
 pub use crash::{
     crash_log_name, format_crash_report, install_panic_hook, log_current_panic, logs_dir,
@@ -36,6 +44,7 @@ pub use instance::{
     InstanceGuard, InstanceStart, drain_instance_argv, instance_listening, set_instance_waker,
     start_desktop_instance, start_instance_in,
 };
+pub use open_target::open_target;
 pub use palette::{
     filter_commands, load_palette_mru, palette_mru_path, remember_palette_command, score_fuzzy,
 };
@@ -63,3 +72,7 @@ pub use snippets::{
     snippet_templates_for_palette, template_to_snippet,
 };
 pub use sys::{SysSample, sample_sys};
+pub use term_links::{
+    ContextHit, HitKind, classify_text, copy_label, hit_at_col, open_label, path_for_open,
+    resolve_context_hit, trim_trail,
+};

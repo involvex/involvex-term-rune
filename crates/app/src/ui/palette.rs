@@ -18,6 +18,9 @@ fn hotkey_hint(s: &State, id: &str, fallback: &str) -> String {
 }
 
 pub fn catalog(s: &State) -> Vec<PaletteItem> {
+    if s.palette_clipboard {
+        return clipboard_catalog(s);
+    }
     let mut items = vec![
         item(
             "cmd:new-tab",
@@ -220,6 +223,28 @@ pub fn catalog(s: &State) -> Vec<PaletteItem> {
     items
 }
 
+fn clipboard_catalog(s: &State) -> Vec<PaletteItem> {
+    session::list_clipboard_ring(&s.clipboard_ring)
+        .into_iter()
+        .enumerate()
+        .map(|(i, clip)| {
+            let title = if clip.chars().count() > 64 {
+                let truncated: String = clip.chars().take(63).collect();
+                format!("{truncated}…")
+            } else {
+                clip.clone()
+            };
+            let id_slug: String = clip.chars().take(40).collect();
+            item(
+                &format!("clip:{i}:{id_slug}"),
+                &title,
+                "paste",
+                PaletteAction::PasteClipboard(clip),
+            )
+        })
+        .collect()
+}
+
 fn item(id: &str, title: &str, hint: impl Into<String>, action: PaletteAction) -> PaletteItem {
     PaletteItem {
         id: id.to_string(),
@@ -250,7 +275,11 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
 
     let search = TextInput::new(&s.palette_query)
         .label("Command palette")
-        .placeholder("Type a command, branch, session, or tab…")
+        .placeholder(if s.palette_clipboard {
+            "Filter clipboard history…"
+        } else {
+            "Type a command, branch, session, or tab…"
+        })
         .width(None)
         .on_edit(|st: &mut State| {
             st.palette_index = 0;
@@ -262,9 +291,13 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let mut list = col().key("palette-list").w_full().gap(2.0);
     if rows.is_empty() {
         list = list.child(
-            text("No matching commands")
-                .font(FONT_HINT)
-                .color(k.c.text_muted),
+            text(if s.palette_clipboard {
+                "No clipboard history"
+            } else {
+                "No matching commands"
+            })
+            .font(FONT_HINT)
+            .color(k.c.text_muted),
         );
     }
     for (i, cmd) in rows.iter().enumerate() {
@@ -320,8 +353,19 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .key("palette-close"),
     );
 
-    Dialog::new("palette", "Command palette")
-        .description("Ctrl+Shift+P · Enter to run · Esc to close")
+    let (title, description) = if s.palette_clipboard {
+        (
+            "Clipboard history",
+            "Ctrl+Shift+V · Enter to paste · Esc to close",
+        )
+    } else {
+        (
+            "Command palette",
+            "Ctrl+Shift+P · Enter to run · Esc to close",
+        )
+    };
+    Dialog::new("palette", title)
+        .description(description)
         .open(s.palette_open)
         .width(540.0)
         .height(480.0)

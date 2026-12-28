@@ -17,7 +17,7 @@
 ## Layout
 
 - `crates/app` — OpenCode kit chrome (`view.rs` + `ui/` are hot-patchable)
-- `crates/desktop` — thin `rune::run` binary (Windows GUI subsystem; `resources/icon.ico` + `icon.png`)
+- `crates/desktop` — thin desktop binary (`app::run_desktop`; Windows GUI subsystem; `resources/icon.ico` + `icon.png`)
 - `crates/term` — portable-pty + alacritty_terminal VTE, OSC cwd sniff
 - `crates/session` — pane tree, full settings.json schema, git spawn, OpenCode poll/CLI argv, env hooks, CPU/mem sample
 - `.agents/skills` — rune-ui / rune-cli / rune-kit
@@ -40,13 +40,14 @@
 - Resting windows only poll when `Tx::wake_after` is armed. Cursor blink must schedule the next wake from `poll_state`, or the caret freezes until the next key/PTY/footer event. While Settings is open, poll also live-applies edits and arms a 50ms wake.
 - Clear buffer from the pane menu sends `ESC[2J ESC[3J ESC[H` into the VTE. If the last visible line looks like a prompt, it also writes `^C` so the shell reprints the prompt without running a half-typed line. A running foreground command is left alone. Do not send Ctrl+L; that chord belongs to the shell.
 - If the `pwsh` profile cannot start (broken WindowsApps alias), `TermHub::spawn` falls back to Windows PowerShell, then cmd. Other profiles do not fall back.
-- The desktop binary is `target/debug/involvex-term` (`cargo run -p desktop`). On Windows it is a GUI-subsystem exe (`windows_subsystem = "windows"`); helper `git` / `where.exe` / `opencode` use `CREATE_NO_WINDOW`. Rune does not load the exe icon for the live window — call `rune::set_app_icon` with `resources/icon.png` before `rune::run`. On Linux the GUI needs `libxkbcommon-x11-0`.
+- The desktop binary is `target/debug/involvex-term` (`cargo run -p desktop`). On Windows it is a GUI-subsystem exe (`windows_subsystem = "windows"`); helper `git` / `where.exe` / `opencode` use `CREATE_NO_WINDOW`. Rune does not load the exe icon for the live window — call `rune::set_app_icon` with `resources/icon.png` before `app::run_desktop`. On Linux the GUI needs `libxkbcommon-x11-0`.
 - Chrome hotkeys come from `settings.hotkeys`. Ctrl+L / Ctrl+G / Ctrl+P and unmodified Tab stay with the shell even if remapped.
-- The Rune desktop is single-instance. A second `involvex-term` launch forwards argv over localhost (`rune-instance.lock` / `rune-instance.port` under `~/.involvex-term/`) and exits. The port file also holds a per-launch IPC token; the listener rejects argv without that token and caps each payload at 64 KiB. `sp` / `nt` apply after shells bootstrap. While the listener is up, `poll_state` arms a 50ms wake so a resting window still drains CLI commands.
+- The Rune desktop is single-instance. A second `involvex-term` launch forwards argv over localhost (`rune-instance.lock` / `rune-instance.port` under `~/.involvex-term/`) and exits. The port file also holds a per-launch IPC token; the listener rejects argv without that token and caps each payload at 64 KiB. `sp` / `nt` apply after shells bootstrap. While the listener is up, `poll_state` arms a 50ms wake so a resting window still drains CLI commands. A second launch also shows a hidden window.
+- Desktop launch uses `App::keep_running`. Close-to-tray and quake hide the window without dropping `TermHub`. Tray Quit (or close when tray is off / close-to-tray is off) drops the hub and reaps ConPTY children.
 
 ## Current work
 
-- Phase 1 feel-gate is done (`docs/AUDIT-phase1.md`). Single-instance argv (`sp` / `nt`) is wired for the Rune desktop. Tray, quake, plugins loader, Gist sync, updater, and Explorer stay Later. See `ROADMAP.md`. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
+- Phase 1 feel-gate is done (`docs/AUDIT-phase1.md`). Single-instance argv (`sp` / `nt`) is wired for the Rune desktop. Tray and quake hide/show are wired. Plugins loader, Gist sync, updater, and Explorer stay Later. See `ROADMAP.md`. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
 
 ## Learned preferences
 
@@ -58,6 +59,6 @@
 - Shell memory lives at `~/.involvex-term/shell-memory.json` (recent dirs/commands). Clipboard history lives at `~/.involvex-term/clipboard-ring.json` and is written only when `terminal.clipboardPersist` is on. A Rune save still round-trips Electron `clipboardRing` in `shell-memory.json`.
 - VTE is `alacritty_terminal` 0.25; PTY is `portable-pty` 0.9 (ConPTY on Windows).
 - Panic/crash logs go to `~/.involvex-term/logs/crash-<millis>.log`.
-- Closing the window drops `TermHub`, which kills ConPTY children, joins reader threads, and waits.
+- Quitting the app drops `TermHub`, which kills ConPTY children, joins reader threads, and waits. Hiding to tray or quake keeps the hub alive.
 - Shared Electron settings include `terminal.profiles`, `hotkeys`, `window`, `tray`, `quake`, `plugins`, and `sync`; a Rune save must round-trip those keys.
 - Window size on launch comes from `settings.window.width` / `height`.

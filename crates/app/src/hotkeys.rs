@@ -212,8 +212,9 @@ pub fn dispatch(s: &mut State, ev: &KeyEvent) -> bool {
         "zoom-reset" => s.zoom_reset(),
         "clear-buffer" => s.clear_focused_buffer(),
         "paste-history" => s.open_clipboard_history(),
+        "toggle-app" => crate::shell::request(crate::shell::ShellRequest::ToggleApp),
         // Persist-only actions: consume the chord so it does not reach the shell.
-        "mark-prompt" | "prev-mark" | "next-mark" | "check-updates" | "toggle-app" => {}
+        "mark-prompt" | "prev-mark" | "next-mark" | "check-updates" => {}
         _ => return false,
     }
     true
@@ -293,5 +294,23 @@ mod tests {
                 ..Mods::NONE
             }
         )));
+    }
+
+    #[test]
+    fn toggle_app_chord_is_owned_by_chrome() {
+        let mut state = crate::State {
+            bootstrapped: true,
+            ..crate::State::default()
+        };
+        state
+            .settings
+            .hotkeys
+            .insert("toggle-app".into(), "Ctrl+`".into());
+        let ctrl = Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::NONE
+        };
+        assert!(dispatch(&mut state, &ev(Key::Command('`'), ctrl)));
     }
 }

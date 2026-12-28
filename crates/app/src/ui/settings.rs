@@ -1095,7 +1095,7 @@ fn window_body(s: &State, k: &Kit) -> El {
             "tray-close",
         ))
         .child(
-            text("Tray, quake, acrylic, Explorer, and updater runtime stay Later; values persist.")
+            text("Acrylic, Explorer, and updater runtime stay Later; values persist.")
                 .font(FONT_HINT)
                 .color(k.c.text_muted),
         )
@@ -1155,6 +1155,11 @@ fn window_body(s: &State, k: &Kit) -> El {
             |st| st.settings.quake.hide_on_focus_loss = !st.settings.quake.hide_on_focus_loss,
             "quake-hide",
         ))
+        .child(
+            text("Quake uses a global hotkey. Ctrl+` toggles the window while it is focused.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted),
+        )
         .child(section_title(k, "Explorer"))
         .child(
             text("Explorer context menu install stays Later.")

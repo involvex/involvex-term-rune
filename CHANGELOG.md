@@ -3,7 +3,14 @@
 ## [Unreleased]
 
 ### Features
-- feat: round-trip Electron clipboardRing and add pane-menu Paste from history
+- feat: hide to tray, quake dropdown, and toggle-app without dropping PTYs
+- feat: clipboard history ring, pane-menu Paste from history, and URL/path Open/Copy
+- feat: single-instance argv (`sp` / `nt`) for the Rune desktop
+- feat: close the Phase 1 Windows feel-gate
+
+### Fixes
+- fix: authenticate Rune single-instance IPC
+- fix: keep spawn fallback and prompt-gated clear buffer
 
 ## [0.1.0] - 2026-12-26
 

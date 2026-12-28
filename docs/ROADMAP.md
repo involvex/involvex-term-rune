@@ -32,7 +32,7 @@ Harte Regel: Ctrl+L, Ctrl+G, Ctrl+P und Tab gehören der Shell (PSReadLine).
 
 ## Later
 
-Settings-Schema und die acht Original-Tabs sind verdrahtet (Live-Apply, Profile, Hotkeys, Agent-Env). Single-instance argv (`sp` / `nt`) ist verdrahtet. Clipboard-History (`Ctrl+Shift+V`) und Rechtsklick/Ctrl+Klick für URLs und Pfade sind verdrahtet. Tray, Quake, Gist, Plugin-Loader, Updater und Explorer bleiben Later.
+Settings-Schema und die acht Original-Tabs sind verdrahtet (Live-Apply, Profile, Hotkeys, Agent-Env). Single-instance argv (`sp` / `nt`) ist verdrahtet. Clipboard-History (`Ctrl+Shift+V`) und Rechtsklick/Ctrl+Klick für URLs und Pfade sind verdrahtet. Tray und Quake sind verdrahtet. Gist, Plugin-Loader, Updater und Explorer bleiben Later.
 
 Phasen 2–7 (Shell-Integration, Panes/Workspaces, Agent-Awareness, Windows-Integration, Release) erst nach Phase 0/1.
 

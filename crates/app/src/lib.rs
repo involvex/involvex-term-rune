@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod hotkeys;
+mod shell;
 mod ui;
 mod view;
 
@@ -8,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::{AppSpec, Latest, Shortcut, TextEdit, Tx, Waker};
+use rune::{App, AppSpec, Latest, Shortcut, TextEdit, Tx, Waker};
 use rune_kit::{Hsv, NumberFieldState, SelectState, ShortcutRecorderState};
 use session::{
     AppSettings, CliCommand, CommandSnippet, PaneNode, Place, SessionState, SplitDir,
@@ -538,9 +539,13 @@ pub struct State {
     pub pane_pixels: std::collections::HashMap<String, (f32, f32)>,
     pub pane_focus_pending: bool,
     pub pending_close_tab: Option<usize>,
-    window_fitted: bool,
+    pub(crate) window_fitted: bool,
     pending_cli: Vec<CliCommand>,
-    instance_focus: bool,
+    pub(crate) instance_focus: bool,
+    pub quake_open: bool,
+    pub(crate) quake_ignore_blur: bool,
+    pub(crate) window_focused: bool,
+    pub(crate) shell_show_pending: bool,
     #[cfg(test)]
     spawn_cli_panes: bool,
 }
@@ -684,6 +689,10 @@ impl Default for State {
             window_fitted: false,
             pending_cli: Vec::new(),
             instance_focus: false,
+            quake_open: false,
+            quake_ignore_blur: false,
+            window_focused: true,
+            shell_show_pending: false,
             #[cfg(test)]
             spawn_cli_panes: true,
         }
@@ -1980,10 +1989,7 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if s.flush_cli_commands() {
         changed = true;
     }
-    if s.instance_focus {
-        let key = tx.window_key().unwrap_or("main").to_string();
-        tx.focus_window(key);
-        s.instance_focus = false;
+    if crate::shell::poll(s, tx) {
         changed = true;
     }
     if instance_listening() {
@@ -2064,6 +2070,18 @@ pub fn desktop_spec() -> AppSpec<State> {
         poll: Some(poll_state),
         ..AppSpec::new(TITLE, (w, h), State::default, view::view)
     }
+}
+
+pub fn run_desktop() {
+    let app = App::new(desktop_spec()).keep_running();
+    crate::shell::bind_handle(app.handle());
+    app.on_ready(crate::shell::on_ready)
+        .on_close_request(crate::shell::on_close_request)
+        .on_focus(crate::shell::on_focus)
+        .on_quit(|s, _tx| {
+            s.persist_session();
+        })
+        .run();
 }
 
 #[cfg(test)]

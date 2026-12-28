@@ -10,5 +10,5 @@ fn main() {
     };
     rune::set_app_id("Involvex.Term");
     let _ = rune::set_app_icon(include_bytes!("../resources/icon.png").as_slice());
-    rune::run(app::desktop_spec());
+    app::run_desktop();
 }

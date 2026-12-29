@@ -11,5 +11,8 @@ serde_json = { workspace = true }
 parking_lot = { workspace = true }
 sysinfo = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
 [dev-dependencies]
 tempfile = { workspace = true }

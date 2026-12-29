@@ -5,6 +5,7 @@ members = [
     "crates/desktop",
     "crates/term",
     "crates/session",
+    "crates/ssh",
 ]
 
 [workspace.package]
@@ -24,6 +25,10 @@ serde_json = "1"
 parking_lot = "0.12"
 tempfile = "3"
 sysinfo = "0.37"
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "io-util", "fs"] }
+russh = "0.67"
+russh-sftp = "4"
+zeroize = "1"
 
 [profile.rune-hot]
 inherits = "dev"

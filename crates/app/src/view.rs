@@ -4,7 +4,7 @@ use rune::{Cx, El, Key, KeyEvent, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, Dialog};
 
 use crate::State;
-use crate::ui::{find, footer, grid, palette, settings, tabs};
+use crate::ui::{find, footer, grid, palette, settings, sftp, ssh_connect, tabs};
 
 fn titlebar_h() -> f32 {
     if cfg!(any(target_os = "macos", target_os = "windows")) {
@@ -23,6 +23,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     settings::mount(s, k, &mut layer);
     palette::mount(s, k, &mut layer);
+    ssh_connect::mount(s, k, &mut layer);
+    sftp::mount(s, k, &mut layer);
     if s.pending_close_tab.is_some() {
         Dialog::new("confirm-close-tab", "Close tab?")
             .description("This tab still has a running shell.")
@@ -102,7 +104,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
     rune_kit::root(body, layer).on_paste(|st: &mut State, text: &str, _tx: &mut Tx| {
         // Rune delivers clipboard paste to the root handler, not to a child pane.
-        if st.settings_open || st.palette_open || st.find_open {
+        if st.settings_open
+            || st.palette_open
+            || st.find_open
+            || st.ssh.connect_open
+            || st.ssh.explorer.open
+            || !st.ssh.prompts.is_empty()
+        {
             return;
         }
         if let Some(id) = st.focused_pane_id() {

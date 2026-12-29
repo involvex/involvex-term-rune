@@ -9,13 +9,16 @@ pub mod crash;
 pub mod env_hooks;
 pub mod git;
 pub mod instance;
+pub mod known_hosts;
 pub mod open_target;
 pub mod palette;
 pub mod panes;
 pub mod process;
+pub mod protocol;
 pub mod settings;
 pub mod shell_memory;
 pub mod snippets;
+pub mod ssh_sessions;
 pub mod sys;
 pub mod term_links;
 
@@ -24,8 +27,8 @@ pub use agent::{
     launch_command, opencode_available,
 };
 pub use cli::{
-    CliCommand, SplitDirection, absolutize_cli_args, decode_ipc_argv, encode_ipc_argv,
-    parse_cli_args,
+    CliCommand, SplitDirection, SshUrl, absolutize_cli_args, decode_ipc_argv, encode_ipc_argv,
+    parse_cli_args, parse_ssh_url, percent_decode,
 };
 pub use clipboard_ring::{
     CLIPBOARD_ENTRY_MAX_BYTES, CLIPBOARD_RING_CAP, ClipboardRingState,
@@ -44,6 +47,9 @@ pub use instance::{
     InstanceGuard, InstanceStart, drain_instance_argv, instance_listening, set_instance_waker,
     start_desktop_instance, start_instance_in,
 };
+pub use known_hosts::{
+    KnownHost, KnownHostsState, known_hosts_path, load_known_hosts, save_known_hosts,
+};
 pub use open_target::open_target;
 pub use palette::{
     filter_commands, load_palette_mru, palette_mru_path, remember_palette_command, score_fuzzy,
@@ -54,13 +60,14 @@ pub use panes::{
     layout_panes, load_session, migrate_session, new_pane_id, new_split_id, normalize_pane_tree,
     remove_leaf, save_session, split_leaf, total_panes, update_split_ratio,
 };
+pub use protocol::{REGISTERED_SCHEMES, is_registered, set_registered};
 pub use settings::{
     AgentEnvHooks, AgentSettings, AgentTool, AppSettings, CommandSnippet, FooterSettings, Hotkeys,
     PluginsSettings, ProjectProfileRule, QuakeSettings, QuickCommand, SETTINGS_SCHEMA_VERSION,
-    SettingsLoad, ShellProfile, StartupSettings, SyncSettings, TabsSettings, TerminalSettings,
-    ThemeSettings, TraySettings, WindowSettings, config_dir, default_agent_tools, default_hotkeys,
-    default_profiles, load_settings, migrate_settings, new_snippet_id, profile_for_cwd,
-    save_settings, session_path, settings_path,
+    SettingsLoad, ShellProfile, SshSettings, StartupSettings, SyncSettings, TabsSettings,
+    TerminalSettings, ThemeSettings, TraySettings, WindowSettings, config_dir, default_agent_tools,
+    default_hotkeys, default_profiles, load_settings, migrate_settings, new_snippet_id,
+    profile_for_cwd, save_settings, session_path, settings_path,
 };
 pub use shell_memory::{
     PALETTE_RECENT_CMDS, PALETTE_RECENT_DIRS, RECENT_COMMANDS_CAP, RECENT_DIRS_CAP,
@@ -70,6 +77,10 @@ pub use shell_memory::{
 pub use snippets::{
     snippet_template_already_present, snippet_template_palette_id, snippet_templates,
     snippet_templates_for_palette, template_to_snippet,
+};
+pub use ssh_sessions::{
+    SSH_SESSIONS_SCHEMA_VERSION, SshSession, SshSessionsState, load_ssh_sessions,
+    new_ssh_session_id, parse_quick_connect, save_ssh_sessions, ssh_sessions_path,
 };
 pub use sys::{SysSample, sample_sys};
 pub use term_links::{

@@ -13,6 +13,123 @@ pub enum CliCommand {
         dir: Option<String>,
         profile: Option<String>,
     },
+    /// `ssh://[user@]host[:port][/path]` — open an SSH terminal tab.
+    OpenSsh(SshUrl),
+    /// `sftp://[user@]host[:port][/path]` — open the SFTP explorer.
+    OpenSftp(SshUrl),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshUrl {
+    /// `ssh` or `sftp` (lowercase).
+    pub scheme: String,
+    pub user: Option<String>,
+    pub host: String,
+    pub port: u16,
+    /// Percent-decoded path (leading `/` kept), empty when absent.
+    pub path: String,
+}
+
+impl SshUrl {
+    pub fn is_sftp(&self) -> bool {
+        self.scheme == "sftp"
+    }
+
+    pub fn default_port(&self) -> u16 {
+        match self.scheme.as_str() {
+            "sftp" => 22,
+            _ => 22,
+        }
+    }
+}
+
+/// Decode `%XX` escapes; invalid escapes stay literal. `+` is kept literal
+/// (it is not a space outside form encoding).
+pub fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = |b: u8| -> Option<u8> {
+                match b {
+                    b'0'..=b'9' => Some(b - b'0'),
+                    b'a'..=b'f' => Some(b - b'a' + 10),
+                    b'A'..=b'F' => Some(b - b'A' + 10),
+                    _ => None,
+                }
+            };
+            if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parse `ssh://[user@]host[:port][/path]` and the `sftp://` form.
+/// The user part is percent-encoded (`john%40corp` means user `john@corp`),
+/// matching OpenSSH/PuTTY link handling.
+pub fn parse_ssh_url(text: &str) -> Option<SshUrl> {
+    let text = text.trim();
+    let lower = text.to_ascii_lowercase();
+    let rest_of = |prefix: &str| {
+        lower
+            .strip_prefix(prefix)
+            .map(|r| &text[text.len() - r.len()..])
+    };
+    let found = [
+        ("sftp", rest_of("sftp://")),
+        ("ssh", rest_of("ssh://")),
+        // Treat scp:// links as SFTP explorer targets.
+        ("sftp", rest_of("scp://")),
+    ]
+    .into_iter()
+    .find_map(|(scheme, rest)| rest.map(|rest| (scheme, rest)));
+    let (scheme, rest) = found?;
+    if rest.is_empty() {
+        return None;
+    }
+    let (authority, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], rest[i..].to_string()),
+        None => (rest, String::new()),
+    };
+    if authority.is_empty() {
+        return None;
+    }
+    let (user, hostport) = match authority.split_once('@') {
+        Some((u, h)) if !u.is_empty() && !h.is_empty() => (Some(percent_decode(u)), h),
+        _ => (None, authority),
+    };
+    let (host, port) = if let Some(stripped) = hostport.strip_prefix('[') {
+        let (h, after) = stripped.split_once(']')?;
+        let p = match after.strip_prefix(':') {
+            Some(p) => p.parse::<u16>().ok()?,
+            None => 22,
+        };
+        (h.to_string(), p)
+    } else if hostport.matches(':').count() >= 2 {
+        (hostport.to_string(), 22)
+    } else {
+        match hostport.split_once(':') {
+            Some((h, p)) => (h.to_string(), p.parse::<u16>().ok()?),
+            None => (hostport.to_string(), 22),
+        }
+    };
+    if host.is_empty() || port == 0 {
+        return None;
+    }
+    Some(SshUrl {
+        scheme: scheme.to_string(),
+        user,
+        host: percent_decode(&host),
+        port,
+        path: percent_decode(&path),
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +147,13 @@ pub enum SplitDirection {
 pub fn parse_cli_args(args: &[String]) -> Option<CliCommand> {
     if args.is_empty() {
         return None;
+    }
+    if let Some(url) = parse_ssh_url(&args[0]) {
+        return Some(if url.is_sftp() {
+            CliCommand::OpenSftp(url)
+        } else {
+            CliCommand::OpenSsh(url)
+        });
     }
     let cmd = args[0].to_ascii_lowercase();
     let rest = &args[1..];
@@ -206,6 +330,66 @@ mod tests {
         let encoded = encode_ipc_argv(&raw);
         assert_eq!(decode_ipc_argv(&encoded), raw);
         assert!(decode_ipc_argv("not-json").is_empty());
+    }
+
+    #[test]
+    fn parse_ssh_and_sftp_urls() {
+        assert_eq!(
+            parse_ssh_url("ssh://user@host.example:2222/home/u"),
+            Some(SshUrl {
+                scheme: "ssh".into(),
+                user: Some("user".into()),
+                host: "host.example".into(),
+                port: 2222,
+                path: "/home/u".into(),
+            })
+        );
+        assert_eq!(
+            parse_ssh_url("sftp://host.example/var/www"),
+            Some(SshUrl {
+                scheme: "sftp".into(),
+                user: None,
+                host: "host.example".into(),
+                port: 22,
+                path: "/var/www".into(),
+            })
+        );
+        // Percent-encoded user and path.
+        let url = parse_ssh_url("ssh://john%40corp@host/my%20dir").expect("url");
+        assert_eq!(url.user.as_deref(), Some("john@corp"));
+        assert_eq!(url.path, "/my dir");
+        // Bracketed IPv6 with port, bare IPv6 without.
+        let url = parse_ssh_url("ssh://u@[2001:db8::1]:2200").expect("url");
+        assert_eq!(url.host, "2001:db8::1");
+        assert_eq!(url.port, 2200);
+        let url = parse_ssh_url("sftp://2001:db8::2/share").expect("url");
+        assert_eq!(url.host, "2001:db8::2");
+        assert_eq!(url.port, 22);
+        assert_eq!(url.path, "/share");
+        // Scheme case-insensitive; scp maps to sftp explorer.
+        assert!(parse_ssh_url("SSH://h").is_some());
+        assert_eq!(parse_ssh_url("scp://router/etc").unwrap().scheme, "sftp");
+        // Rejects junk.
+        assert_eq!(parse_ssh_url("http://h"), None);
+        assert_eq!(parse_ssh_url("ssh://"), None);
+        assert_eq!(parse_ssh_url("ssh://h:notaport"), None);
+        assert_eq!(parse_ssh_url("ssh://h:0"), None);
+    }
+
+    #[test]
+    fn parse_cli_accepts_url_first_token() {
+        assert!(matches!(
+            parse_cli_args(&args(&["sftp://u@h:22/data"])),
+            Some(CliCommand::OpenSftp(ref u)) if u.host == "h" && u.path == "/data"
+        ));
+        assert!(matches!(
+            parse_cli_args(&args(&["ssh://h"])),
+            Some(CliCommand::OpenSsh(_))
+        ));
+        // URLs survive absolutize untouched (only -d values are rewritten).
+        let base = PathBuf::from(if cfg!(windows) { r"C:\work" } else { "/work" });
+        let out = absolutize_cli_args(&args(&["sftp://u@h/data"]), &base);
+        assert_eq!(out[0], "sftp://u@h/data");
     }
 
     #[test]

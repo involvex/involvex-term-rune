@@ -17,5 +17,7 @@ rune-kit = { workspace = true }
 rune-theme-opencode = { workspace = true }
 term = { path = "../term" }
 session = { path = "../session" }
+ssh = { path = "../ssh" }
+tokio = { workspace = true }
 parking_lot = { workspace = true }
 serde_json = { workspace = true }

@@ -512,6 +512,11 @@ pub struct WindowSettings {
     pub acrylic: bool,
     #[serde(default = "default_true", rename = "checkUpdatesOnStartup")]
     pub check_updates_on_startup: bool,
+    /// Rune extra: Settings toggle intent for the classic Explorer verbs.
+    /// Electron treats the registry as source of truth and has no schema key;
+    /// unknown-key preservation keeps this on a shared `settings.json`.
+    #[serde(default, rename = "explorerContextMenu")]
+    pub explorer_context_menu: bool,
 }
 
 fn default_win_w() -> f32 {
@@ -531,6 +536,7 @@ impl Default for WindowSettings {
             maximized: false,
             acrylic: false,
             check_updates_on_startup: true,
+            explorer_context_menu: false,
         }
     }
 }
@@ -951,6 +957,31 @@ mod tests {
         assert!(!again.settings.tray.close_to_tray);
         assert_eq!(again.settings.agent.tools[0].id, "opencode");
         assert!(again.settings.agent.env_hooks.enabled);
+        assert!(!again.settings.window.explorer_context_menu);
+    }
+
+    #[test]
+    fn explorer_context_menu_round_trips_as_window_extra() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(
+            &path,
+            r##"{
+              "window":{"width":1200,"height":800,"acrylic":false,"checkUpdatesOnStartup":true,"explorerContextMenu":true},
+              "customThing":{"keep":true}
+            }"##,
+        )
+        .unwrap();
+        let loaded = load_settings(&path);
+        assert!(loaded.settings.window.explorer_context_menu);
+        assert!(loaded.raw.contains_key("customThing"));
+        save_settings(&path, &loaded.settings, &loaded.raw).unwrap();
+        let again_text = fs::read_to_string(&path).unwrap();
+        assert!(again_text.contains("explorerContextMenu"));
+        assert!(again_text.contains("customThing"));
+        let again = load_settings(&path);
+        assert!(again.settings.window.explorer_context_menu);
+        assert_eq!(again.settings.window.width, 1200.0);
     }
 
     #[test]

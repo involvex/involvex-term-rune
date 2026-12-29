@@ -19,9 +19,10 @@ Desktop-first MVP:
 - Single desktop instance: `involvex-term sp` / `nt` (and `@involvex/term`) open a split or tab in the running window
 - Tray icon: close or minimize can hide the window while shells stay alive; Quit from the tray menu
 - Quake dropdown: global hotkey (default `Alt+\``) summons a top-docked window; `Ctrl+\`` toggles visibility while focused
+- Explorer context menu (Windows): Settings → Window installs the classic `Open in involvex-term` verbs for folders, folder backgrounds, and drives
 - Panic/crash logs in `~/.involvex-term/logs/`
 
-Not yet: Store/MSIX, Explorer menu, Node plugins, Gist sync, updater.
+Not yet: Store/MSIX, setup installer, Node plugins, Gist sync, updater.
 
 Fresh installs default to green-on-black (`#06D700` / `#000000`) and start directory `D:\repos`. An existing `~/.involvex-term/settings.json` is left unchanged.
 

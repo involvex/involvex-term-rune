@@ -7,6 +7,7 @@ pub mod cli;
 pub mod clipboard_ring;
 pub mod crash;
 pub mod env_hooks;
+pub mod explorer_menu;
 pub mod git;
 pub mod instance;
 pub mod known_hosts;
@@ -40,6 +41,11 @@ pub use crash::{
     write_crash_report,
 };
 pub use env_hooks::build_env_hooks;
+pub use explorer_menu::{
+    CONTEXT_MENU_KEY, CONTEXT_MENU_LABEL, CONTEXT_MENU_ROOTS, context_menu_command,
+    context_menu_icon, explorer_menu_supported, install_reg_steps, is_explorer_registered,
+    parse_reg_default, set_explorer_registered, uninstall_reg_steps,
+};
 pub use git::{
     GitStatus, find_repo_root, get_git_status, get_remote_url, git_action, list_local_branches,
 };

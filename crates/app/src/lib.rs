@@ -2219,6 +2219,25 @@ mod tests {
     }
 
     #[test]
+    fn window_settings_shows_explorer_section() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        state.settings_section = SettingsSection::Window;
+        state.open_settings();
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.state.settings_open);
+        if cfg!(windows) {
+            assert!(rt.find("explorer-register").is_some());
+            assert!(rt.find("explorer-register-status").is_some());
+        } else {
+            assert!(rt.find("explorer-unavailable").is_some());
+        }
+    }
+
+    #[test]
     fn ssh_settings_section_opens() {
         let mut state = State {
             bootstrapped: true,

@@ -23,21 +23,19 @@ pub fn command_for(exe: &str) -> String {
 }
 
 pub fn is_registered() -> bool {
-    REGISTERED_SCHEMES.iter().all(|s| scheme_points_at_current_exe(s))
+    REGISTERED_SCHEMES
+        .iter()
+        .all(|s| scheme_points_at_current_exe(s))
 }
 
 pub fn set_registered(on: bool) -> Result<(), String> {
-    if on {
-        register_all()
-    } else {
-        unregister_all()
-    }
+    if on { register_all() } else { unregister_all() }
 }
 
 #[cfg(windows)]
 fn scheme_points_at_current_exe(scheme: &str) -> bool {
-    use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
     let Ok(classes) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Classes") else {
         return false;
     };
@@ -52,8 +50,8 @@ fn scheme_points_at_current_exe(scheme: &str) -> bool {
 
 #[cfg(windows)]
 fn register_all() -> Result<(), String> {
-    use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
     let exe = current_exe_string();
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     for scheme in REGISTERED_SCHEMES {
@@ -76,8 +74,8 @@ fn register_all() -> Result<(), String> {
 
 #[cfg(windows)]
 fn unregister_all() -> Result<(), String> {
-    use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     for scheme in REGISTERED_SCHEMES {
         let _ = hkcu.delete_subkey_all(format!(r"Software\Classes\{scheme}"));

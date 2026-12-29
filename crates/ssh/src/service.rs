@@ -187,10 +187,7 @@ async fn authenticate(
                 None => false,
             }
         }
-        AuthParams::KeyFile {
-            path,
-            passphrase,
-        } => {
+        AuthParams::KeyFile { path, passphrase } => {
             let pass = passphrase.clone();
             let mut key = russh::keys::load_secret_key(path.as_path(), pass.as_deref()).ok();
             if key.is_none() {
@@ -224,10 +221,7 @@ async fn authenticate(
                 .flatten()
                 .flatten();
             match session
-                .authenticate_publickey(
-                    user,
-                    PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg),
-                )
+                .authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg))
                 .await
             {
                 Ok(r) if r.success() => true,
@@ -259,11 +253,7 @@ async fn authenticate(
 
 type CancelMap = Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>;
 
-pub async fn run(
-    params: ConnectParams,
-    mut cmd_rx: mpsc::UnboundedReceiver<SshCmd>,
-    ev: EventTx,
-) {
+pub async fn run(params: ConnectParams, mut cmd_rx: mpsc::UnboundedReceiver<SshCmd>, ev: EventTx) {
     let wake = params.wake.clone();
     let mut config = client::Config::default();
     config.keepalive_interval = Some(Duration::from_secs(15));
@@ -295,11 +285,7 @@ pub async fn run(
     };
 
     if !authenticate(&mut session, &params, &ev, &wake).await {
-        emit(
-            &ev,
-            &wake,
-            SshEvent::Failed("Authentication failed".into()),
-        );
+        emit(&ev, &wake, SshEvent::Failed("Authentication failed".into()));
         emit(&ev, &wake, SshEvent::Closed);
         let _ = session
             .disconnect(Disconnect::ByApplication, "", "English")
@@ -475,7 +461,10 @@ pub async fn run(
         }
     }
 
-    cancels.lock().values().for_each(|f| f.store(true, Ordering::Relaxed));
+    cancels
+        .lock()
+        .values()
+        .for_each(|f| f.store(true, Ordering::Relaxed));
     let _ = session
         .disconnect(Disconnect::ByApplication, "", "English")
         .await;

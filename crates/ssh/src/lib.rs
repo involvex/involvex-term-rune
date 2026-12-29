@@ -140,10 +140,22 @@ pub enum SshEvent {
 #[derive(Debug)]
 pub enum SshCmd {
     Input(Vec<u8>),
-    Resize { cols: u16, rows: u16 },
-    SftpList { request: u64, path: String },
-    SftpCanonicalize { request: u64, path: String },
-    SftpMkdir { request: u64, path: String },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
+    SftpList {
+        request: u64,
+        path: String,
+    },
+    SftpCanonicalize {
+        request: u64,
+        path: String,
+    },
+    SftpMkdir {
+        request: u64,
+        path: String,
+    },
     SftpRename {
         request: u64,
         from: String,

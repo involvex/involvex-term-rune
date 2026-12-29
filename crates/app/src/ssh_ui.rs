@@ -465,12 +465,7 @@ impl State {
         self.start_ssh_connection(&sess, Some(pane_id.to_string()), title);
     }
 
-    fn start_ssh_connection(
-        &mut self,
-        sess: &SshSession,
-        pane_id: Option<String>,
-        title: String,
-    ) {
+    fn start_ssh_connection(&mut self, sess: &SshSession, pane_id: Option<String>, title: String) {
         let conn_id = format!("ssh-conn-{}", self.ssh.seq());
         let user = if sess.user.trim().is_empty() {
             form_user("", &self.settings.ssh.default_user)
@@ -658,8 +653,7 @@ impl State {
             .map(|e| e.text.clone())
             .collect();
         self.ssh.keyboard_answers.clear();
-        let Some(PendingPrompt::Keyboard { responder, .. }) = self.ssh.prompts.pop_front()
-        else {
+        let Some(PendingPrompt::Keyboard { responder, .. }) = self.ssh.prompts.pop_front() else {
             return;
         };
         let _ = responder.send(values);
@@ -838,8 +832,7 @@ impl State {
 
     pub fn explorer_click_remote(&mut self, name: &str, is_dir: bool) {
         if self.ssh.explorer.selected_remote.as_deref() == Some(name) && is_dir {
-            self.ssh.explorer.remote_path =
-                ssh::remote_join(&self.ssh.explorer.remote_path, name);
+            self.ssh.explorer.remote_path = ssh::remote_join(&self.ssh.explorer.remote_path, name);
             self.ssh.explorer.selected_remote = None;
             self.refresh_remote_listing();
             return;
@@ -960,7 +953,11 @@ impl State {
         };
         let id = self.ssh.seq();
         let (label, total) = match &spec {
-            TransferSpec::Upload { local, remote, size } => (
+            TransferSpec::Upload {
+                local,
+                remote,
+                size,
+            } => (
                 format!(
                     "↑ {} → {}",
                     local.file_name().unwrap_or_default().to_string_lossy(),
@@ -968,7 +965,11 @@ impl State {
                 ),
                 *size,
             ),
-            TransferSpec::Download { remote, local, size } => (
+            TransferSpec::Download {
+                remote,
+                local,
+                size,
+            } => (
                 format!(
                     "↓ {} → {}",
                     remote.rsplit('/').next().unwrap_or(remote),
@@ -987,16 +988,8 @@ impl State {
             message: String::new(),
         });
         let cmd = match spec {
-            TransferSpec::Upload { local, remote, .. } => SshCmd::Upload {
-                id,
-                local,
-                remote,
-            },
-            TransferSpec::Download { remote, local, .. } => SshCmd::Download {
-                id,
-                remote,
-                local,
-            },
+            TransferSpec::Upload { local, remote, .. } => SshCmd::Upload { id, local, remote },
+            TransferSpec::Download { remote, local, .. } => SshCmd::Download { id, remote, local },
         };
         handle.send(cmd);
     }
@@ -1048,11 +1041,7 @@ impl State {
                 let request = self.ssh.seq();
                 let from = ssh::remote_join(&self.ssh.explorer.remote_path, &old);
                 let to = ssh::remote_join(&self.ssh.explorer.remote_path, &value);
-                handle.send(SshCmd::SftpRename {
-                    request,
-                    from,
-                    to,
-                });
+                handle.send(SshCmd::SftpRename { request, from, to });
             }
         }
     }
@@ -1127,11 +1116,7 @@ impl State {
     }
 
     fn handle_ssh_event(&mut self, conn_id: &str, event: SshEvent) {
-        let pane_id = self
-            .ssh
-            .conns
-            .get(conn_id)
-            .and_then(|c| c.pane_id.clone());
+        let pane_id = self.ssh.conns.get(conn_id).and_then(|c| c.pane_id.clone());
         match event {
             SshEvent::Data(bytes) => {
                 if let Some(pid) = &pane_id
@@ -1198,8 +1183,7 @@ impl State {
                 prompts,
                 responder,
             } => {
-                self.ssh.keyboard_answers =
-                    prompts.iter().map(|_| TextEdit::new("")).collect();
+                self.ssh.keyboard_answers = prompts.iter().map(|_| TextEdit::new("")).collect();
                 self.ssh.prompts.push_back(PendingPrompt::Keyboard {
                     name,
                     instructions,
@@ -1228,9 +1212,7 @@ impl State {
                     self.ssh.explorer.remote_path = path;
                 }
             }
-            SshEvent::SftpOpDone {
-                ok, message, ..
-            } => {
+            SshEvent::SftpOpDone { ok, message, .. } => {
                 self.ssh.explorer.message = if ok {
                     message
                 } else {

@@ -56,7 +56,10 @@ pub fn migrate_known_hosts(state: &mut KnownHostsState) {
         state.version = KNOWN_HOSTS_SCHEMA_VERSION;
     }
     state.hosts.retain(|h| {
-        !h.host.trim().is_empty() && h.port != 0 && !h.algorithm.is_empty() && !h.fingerprint.is_empty()
+        !h.host.trim().is_empty()
+            && h.port != 0
+            && !h.algorithm.is_empty()
+            && !h.fingerprint.is_empty()
     });
 }
 
@@ -136,7 +139,12 @@ mod tests {
 
         state.trust("example.com", 22, "ssh-ed25519", "SHA256:bbb");
         assert_eq!(state.hosts.len(), 1);
-        assert!(state.lookup("example.com", 22).unwrap().matches_key("ssh-ed25519", "SHA256:bbb"));
+        assert!(
+            state
+                .lookup("example.com", 22)
+                .unwrap()
+                .matches_key("ssh-ed25519", "SHA256:bbb")
+        );
 
         state.forget_all();
         assert!(state.hosts.is_empty());

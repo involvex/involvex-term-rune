@@ -155,31 +155,28 @@ fn ssh_body(s: &State, k: &Kit) -> El {
         .w_full()
         .gap(12.0)
         .child(section_title(k, "URL schemes"))
-        .child(
-            toggle(
-                k,
-                "Open sftp:// and ssh:// links in this app",
-                s.settings.ssh.register_schemes,
-                |st: &mut State| {
-                    let want = !st.settings.ssh.register_schemes;
-                    match session::set_registered(want) {
-                        Ok(()) => {
-                            st.settings.ssh.register_schemes = want;
-                            st.settings_note = if want {
-                                "Registered sftp:// and ssh:// handlers for this user."
-                                    .to_string()
-                            } else {
-                                "Removed sftp:// and ssh:// handlers.".to_string()
-                            };
-                        }
-                        Err(e) => {
-                            st.settings_note = format!("Registration failed: {e}");
-                        }
+        .child(toggle(
+            k,
+            "Open sftp:// and ssh:// links in this app",
+            s.settings.ssh.register_schemes,
+            |st: &mut State| {
+                let want = !st.settings.ssh.register_schemes;
+                match session::set_registered(want) {
+                    Ok(()) => {
+                        st.settings.ssh.register_schemes = want;
+                        st.settings_note = if want {
+                            "Registered sftp:// and ssh:// handlers for this user.".to_string()
+                        } else {
+                            "Removed sftp:// and ssh:// handlers.".to_string()
+                        };
                     }
-                },
-                "ssh-register-schemes",
-            ),
-        )
+                    Err(e) => {
+                        st.settings_note = format!("Registration failed: {e}");
+                    }
+                }
+            },
+            "ssh-register-schemes",
+        ))
         .child(
             text(status.to_string())
                 .font(FONT_HINT)
@@ -220,8 +217,7 @@ fn ssh_body(s: &State, k: &Kit) -> El {
                         .variant(ButtonVariant::Ghost)
                         .on_press(|st: &mut State| {
                             st.forget_all_host_keys();
-                            st.settings_note =
-                                "Forgot all trusted SSH host keys.".to_string();
+                            st.settings_note = "Forgot all trusted SSH host keys.".to_string();
                         })
                         .build(k)
                         .key("ssh-forget-host-keys"),

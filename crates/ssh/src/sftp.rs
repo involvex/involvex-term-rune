@@ -66,13 +66,7 @@ pub async fn list(sftp: &SftpSession, path: &str) -> Result<Vec<RemoteEntry>, St
     Ok(out)
 }
 
-fn progress(
-    ev: &EventTx,
-    wake: &Option<WakeFn>,
-    id: u64,
-    done: u64,
-    total: u64,
-) {
+fn progress(ev: &EventTx, wake: &Option<WakeFn>, id: u64, done: u64, total: u64) {
     let _ = ev.send(SshEvent::TransferProgress { id, done, total });
     if let Some(w) = wake {
         w();
@@ -100,7 +94,13 @@ pub async fn download(
             .open(remote)
             .await
             .map_err(|e| format!("open {remote}: {e}"))?;
-        let total = src.metadata().await.map(|m| m.size).ok().flatten().unwrap_or(0);
+        let total = src
+            .metadata()
+            .await
+            .map(|m| m.size)
+            .ok()
+            .flatten()
+            .unwrap_or(0);
         let mut dst = tokio::fs::File::create(local)
             .await
             .map_err(|e| format!("create {}: {e}", local.display()))?;

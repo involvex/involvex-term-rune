@@ -5,8 +5,8 @@
 use rune::{El, ScrollSpec, TextEdit, TextStyle, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Field, Kit, TextInput};
 
-use crate::ssh_ui::{ExplorerPromptKind, format_size, format_unix};
 use crate::State;
+use crate::ssh_ui::{ExplorerPromptKind, format_size, format_unix};
 
 const FONT_BODY: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
 const FONT_HINT: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
@@ -82,9 +82,13 @@ fn explorer_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .hit()
                 .on_press(move |st: &mut State| st.explorer_click_local(&name, is_dir))
                 .child(
-                    text(format!("{}{}", if is_dir { "📁 " } else { "" }, entry.name.clone()))
-                        .font(FONT_ROW)
-                        .color(k.c.text_base),
+                    text(format!(
+                        "{}{}",
+                        if is_dir { "📁 " } else { "" },
+                        entry.name.clone()
+                    ))
+                    .font(FONT_ROW)
+                    .color(k.c.text_base),
                 )
                 .child(
                     text(meta)
@@ -185,9 +189,13 @@ fn explorer_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .hit()
                 .on_press(move |st: &mut State| st.explorer_click_remote(&name, is_dir))
                 .child(
-                    text(format!("{}{}", if is_dir { "📁 " } else { "" }, entry.name.clone()))
-                        .font(FONT_ROW)
-                        .color(k.c.text_base),
+                    text(format!(
+                        "{}{}",
+                        if is_dir { "📁 " } else { "" },
+                        entry.name.clone()
+                    ))
+                    .font(FONT_ROW)
+                    .color(k.c.text_base),
                 )
                 .child(
                     text(meta)
@@ -270,16 +278,8 @@ fn explorer_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .w_full()
             .gap(8.0)
             .center()
-            .child(
-                text(t.label.clone())
-                    .font(FONT_BODY)
-                    .color(k.c.text_base),
-            )
-            .child(
-                text(state)
-                    .font(FONT_HINT)
-                    .color(k.c.text_muted),
-            );
+            .child(text(t.label.clone()).font(FONT_BODY).color(k.c.text_base))
+            .child(text(state).font(FONT_HINT).color(k.c.text_muted));
         if t.active {
             let id = t.id;
             trow = trow.child(
@@ -358,17 +358,13 @@ fn explorer_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     }
     body = body.child(transfers);
 
-    let footer = row()
-        .w_full()
-        .gap(8.0)
-        .justify_end()
-        .child(
-            Button::new("Close")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|st: &mut State| st.ssh.explorer.open = false)
-                .build(k)
-                .key("sftp-close"),
-        );
+    let footer = row().w_full().gap(8.0).justify_end().child(
+        Button::new("Close")
+            .variant(ButtonVariant::Ghost)
+            .on_press(|st: &mut State| st.ssh.explorer.open = false)
+            .build(k)
+            .key("sftp-close"),
+    );
 
     Dialog::new("sftp-explorer", "SFTP explorer")
         .description("Local files on the left, remote files on the right. Double-click a folder to open it. Transfers run over the SSH connection.")
@@ -447,14 +443,22 @@ fn prompt_dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
 
     if let Some(spec) = &ex.confirm_overwrite {
         let desc = match spec {
-            crate::ssh_ui::TransferSpec::Upload { local, remote, size } => format!(
+            crate::ssh_ui::TransferSpec::Upload {
+                local,
+                remote,
+                size,
+            } => format!(
                 "“{}” already exists on the server ({}). Overwrite it with {}?",
                 remote,
                 "see remote list",
                 format_size(*size)
             )
             .replace("see remote list", &local.to_string_lossy()),
-            crate::ssh_ui::TransferSpec::Download { remote, local, size } => format!(
+            crate::ssh_ui::TransferSpec::Download {
+                remote,
+                local,
+                size,
+            } => format!(
                 "“{}” already exists locally ({}). Overwrite it with the remote file ({})?",
                 local.display(),
                 "see local list",
@@ -462,16 +466,12 @@ fn prompt_dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
             )
             .replace("see local list", remote),
         };
-        let body = col()
-            .key("sftp-overwrite-body")
-            .w_full()
-            .gap(8.0)
-            .child(
-                text(desc)
-                    .font(FONT_BODY)
-                    .color(k.c.text_base)
-                    .key("sftp-overwrite-desc"),
-            );
+        let body = col().key("sftp-overwrite-body").w_full().gap(8.0).child(
+            text(desc)
+                .font(FONT_BODY)
+                .color(k.c.text_base)
+                .key("sftp-overwrite-desc"),
+        );
         let footer = row()
             .w_full()
             .gap(8.0)
@@ -500,18 +500,14 @@ fn prompt_dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
     }
 
     if let Some(name) = &ex.confirm_delete {
-        let body = col()
-            .key("sftp-delete-body")
-            .w_full()
-            .gap(8.0)
-            .child(
-                text(format!(
-                    "Delete “{name}” on the server? Folders are removed only when empty."
-                ))
-                .font(FONT_BODY)
-                        .color(k.c.text_base)
-                .key("sftp-delete-desc"),
-            );
+        let body = col().key("sftp-delete-body").w_full().gap(8.0).child(
+            text(format!(
+                "Delete “{name}” on the server? Folders are removed only when empty."
+            ))
+            .font(FONT_BODY)
+            .color(k.c.text_base)
+            .key("sftp-delete-desc"),
+        );
         let footer = row()
             .w_full()
             .gap(8.0)

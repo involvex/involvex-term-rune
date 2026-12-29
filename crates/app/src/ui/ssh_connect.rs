@@ -5,8 +5,8 @@ use rune_kit::{
     Button, ButtonVariant, Dialog, Field, Kit, Select, SelectAppearance, SelectOption, TextInput,
 };
 
-use crate::ssh_ui::PendingPrompt;
 use crate::State;
+use crate::ssh_ui::PendingPrompt;
 
 const FONT_BODY: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
 const FONT_HINT: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
@@ -81,16 +81,8 @@ fn connect_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 })
                 .hit()
                 .on_press(move |st: &mut State| st.select_ssh_session(&id))
-                .child(
-                    text(sess.title())
-                        .font(FONT_ROW)
-                        .color(k.c.text_base),
-                )
-                .child(
-                    text(subtitle)
-                        .font(FONT_HINT)
-                        .color(k.c.text_muted),
-                ),
+                .child(text(sess.title()).font(FONT_ROW).color(k.c.text_base))
+                .child(text(subtitle).font(FONT_HINT).color(k.c.text_muted)),
         );
     }
     if s.ssh.sessions.is_empty() {
@@ -106,7 +98,11 @@ fn connect_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .iter()
         .map(|(id, label)| SelectOption::new(*id, *label))
         .collect();
-    let auth_state = s.select_states.get("ssh-auth-kind").copied().unwrap_or_default();
+    let auth_state = s
+        .select_states
+        .get("ssh-auth-kind")
+        .copied()
+        .unwrap_or_default();
     let is_key_auth = form.auth_kind == "key";
 
     let mut right = col().key("ssh-form").grow(1.0).gap(10.0);
@@ -124,30 +120,22 @@ fn connect_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .w_full()
                 .gap(8.0)
                 .center()
-                .child(
-                    col()
-                        .grow(1.0)
-                        .child(labeled_input(
-                            k,
-                            "Host name",
-                            &form.host,
-                            "example.com",
-                            "ssh-host",
-                            |st: &mut State| &mut st.ssh.form.host,
-                        )),
-                )
-                .child(
-                    col()
-                        .w(84.0)
-                        .child(labeled_input(
-                            k,
-                            "Port",
-                            &form.port,
-                            "22",
-                            "ssh-port",
-                            |st: &mut State| &mut st.ssh.form.port,
-                        )),
-                ),
+                .child(col().grow(1.0).child(labeled_input(
+                    k,
+                    "Host name",
+                    &form.host,
+                    "example.com",
+                    "ssh-host",
+                    |st: &mut State| &mut st.ssh.form.host,
+                )))
+                .child(col().w(84.0).child(labeled_input(
+                    k,
+                    "Port",
+                    &form.port,
+                    "22",
+                    "ssh-port",
+                    |st: &mut State| &mut st.ssh.form.port,
+                ))),
         )
         .child(labeled_input(
             k,
@@ -182,16 +170,14 @@ fn connect_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .w_full()
                 .gap(8.0)
                 .center()
-                .child(
-                    col().grow(1.0).child(labeled_input(
-                        k,
-                        "Private key file",
-                        &form.key_path,
-                        "Path to identity file",
-                        "ssh-key-path",
-                        |st: &mut State| &mut st.ssh.form.key_path,
-                    )),
-                )
+                .child(col().grow(1.0).child(labeled_input(
+                    k,
+                    "Private key file",
+                    &form.key_path,
+                    "Path to identity file",
+                    "ssh-key-path",
+                    |st: &mut State| &mut st.ssh.form.key_path,
+                )))
                 .child(
                     Button::new("Browse…")
                         .variant(ButtonVariant::Ghost)
@@ -239,16 +225,14 @@ fn connect_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .w_full()
                 .gap(8.0)
                 .center()
-                .child(
-                    col().grow(1.0).child(labeled_input(
-                        k,
-                        "Quick connect",
-                        &form.quick,
-                        "[user@]host[:port]",
-                        "ssh-quick",
-                        |st: &mut State| &mut st.ssh.form.quick,
-                    )),
-                )
+                .child(col().grow(1.0).child(labeled_input(
+                    k,
+                    "Quick connect",
+                    &form.quick,
+                    "[user@]host[:port]",
+                    "ssh-quick",
+                    |st: &mut State| &mut st.ssh.form.quick,
+                )))
                 .child(
                     Button::new("Quick connect")
                         .on_press(|st: &mut State| st.quick_connect())
@@ -286,9 +270,7 @@ fn connect_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                                 .child(
                                     Button::new("Delete")
                                         .variant(ButtonVariant::Ghost)
-                                        .on_press(|st: &mut State| {
-                                            st.delete_selected_ssh_session()
-                                        })
+                                        .on_press(|st: &mut State| st.delete_selected_ssh_session())
                                         .build(k)
                                         .key("ssh-session-delete"),
                                 ),
@@ -549,16 +531,12 @@ fn prompt_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 url.port,
                 url.path,
             );
-            let body = col()
-                .key("ssh-url-body")
-                .w_full()
-                .gap(8.0)
-                .child(
-                    text(summary)
-                        .font(FONT_BODY)
-                        .color(k.c.text_base)
-                        .key("ssh-url-summary"),
-                );
+            let body = col().key("ssh-url-body").w_full().gap(8.0).child(
+                text(summary)
+                    .font(FONT_BODY)
+                    .color(k.c.text_base)
+                    .key("ssh-url-summary"),
+            );
             let footer = row()
                 .w_full()
                 .gap(8.0)

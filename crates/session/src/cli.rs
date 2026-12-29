@@ -102,9 +102,7 @@ pub fn parse_ssh_url(text: &str) -> Option<SshUrl> {
         return None;
     }
     let (user, hostport) = match authority.split_once('@') {
-        Some((u, h)) if !u.is_empty() && !h.is_empty() => {
-            (Some(percent_decode(u)), h)
-        }
+        Some((u, h)) if !u.is_empty() && !h.is_empty() => (Some(percent_decode(u)), h),
         _ => (None, authority),
     };
     let (host, port) = if let Some(stripped) = hostport.strip_prefix('[') {

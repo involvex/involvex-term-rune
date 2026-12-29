@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Features
+- feat: Explorer context menu install toggle (HKCU Directory / Background / Drive)
+- feat: native russh SSH/SFTP client with connect dialog, explorer, and URL schemes
 - feat: hide to tray, quake dropdown, and toggle-app without dropping PTYs
 - feat: clipboard history ring, pane-menu Paste from history, and URL/path Open/Copy
 - feat: single-instance argv (`sp` / `nt`) for the Rune desktop
@@ -11,6 +13,7 @@
 ### Fixes
 - fix: authenticate Rune single-instance IPC
 - fix: keep spawn fallback and prompt-gated clear buffer
+- fix: satisfy clippy field-reassign lint in unix SSH upload path
 
 ## [0.1.0] - 2026-12-26
 

@@ -7,12 +7,13 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 ## Later
 
 1. Gist sync
-2. Explorer context menu + installers
+2. Installers (Explorer Win11 sparse package / setup exe)
 3. Pane a11y polish
 4. Snapshot/mutex decoupling if flood or echo trails Windows Terminal
 
 ## Done
 
+- [x] Explorer context menu: Settings → Window toggle installs/removes the classic HKCU `InvolvexTerm` verbs (`nt -d "%V"`) shared with Electron; Win11 sparse MSIX / setup installer still Later
 - [x] SSH/SFTP client: PuTTY-like connect dialog + saved sessions, russh terminal panes, two-pane SFTP explorer with transfer queue, `ssh://`/`sftp://` URL confirm-and-open, in-app scheme registration toggle (real installer still Later)
 - [x] Tray icon, close/minimize to tray, quake dropdown, and `toggle-app` hide/show
 - [x] Single-instance argv (`sp` / `nt`) for `@involvex/term` CLI
@@ -27,7 +28,7 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 - [x] settings.json / session.json (lenient, unknown keys kept)
 - [x] In-app Settings dialog (Appearance / Terminal / Status / Agent)
 - [x] Launch as a Windows GUI exe (no extra Terminal tab); original Term icon; helper git/where/opencode hidden
-- [x] Full original Settings schema + eight tabs (profiles, hotkeys, theme presets, window/agent/plugins/sync persist; Gist/plugin loader/updater/Explorer runtime still Later)
+- [x] Full original Settings schema + eight tabs (profiles, hotkeys, theme presets, window/agent/plugins/sync persist; Gist/plugin loader/updater runtime still Later)
 - [x] Runtime: saved profiles + project-profile match, startup mode, remappable chrome hotkeys, agent tools/env hooks, footer CPU/mem, underline cursor, tab-bar quick commands
 - [x] Defer PTY spawn + cache git/OpenCode via `Latest` (first-frame IO)
 - [x] Command palette (Ctrl+Shift+P): fuzzy filter, MRU, tabs/splits/OC/snippets/git checkout

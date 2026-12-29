@@ -1181,7 +1181,7 @@ fn window_body(s: &State, k: &Kit) -> El {
             "tray-close",
         ))
         .child(
-            text("Acrylic, Explorer, and updater runtime stay Later; values persist.")
+            text("Acrylic and updater runtime stay Later; values persist.")
                 .font(FONT_HINT)
                 .color(k.c.text_muted),
         )
@@ -1247,11 +1247,58 @@ fn window_body(s: &State, k: &Kit) -> El {
                 .color(k.c.text_muted),
         )
         .child(section_title(k, "Explorer"))
-        .child(
-            text("Explorer context menu install stays Later.")
+        .children(explorer_section(s, k))
+}
+
+fn explorer_section(s: &State, k: &Kit) -> Vec<El> {
+    if !session::explorer_menu_supported() {
+        return vec![
+            text("Explorer context menu install is available on Windows.")
                 .font(FONT_HINT)
-                .color(k.c.text_muted),
-        )
+                .color(k.c.text_muted)
+                .key("explorer-unavailable"),
+        ];
+    }
+    let registered = session::is_explorer_registered();
+    let status = if registered {
+        "Folder, folder background, and drive right-click open a new tab here."
+    } else if s.settings.window.explorer_context_menu {
+        "Registration looks stale (the app may have moved). Toggle off and on again."
+    } else {
+        "Explorer does not offer Open in involvex-term."
+    };
+    vec![
+        toggle(
+            k,
+            "Add Open in involvex-term to the Explorer context menu",
+            s.settings.window.explorer_context_menu,
+            |st: &mut State| {
+                let want = !st.settings.window.explorer_context_menu;
+                match session::set_explorer_registered(want) {
+                    Ok(()) => {
+                        st.settings.window.explorer_context_menu = want;
+                        st.settings_note = if want {
+                            "Installed the Explorer context menu for this user.".to_string()
+                        } else {
+                            "Removed the Explorer context menu.".to_string()
+                        };
+                    }
+                    Err(e) => {
+                        st.settings_note = format!("Explorer registration failed: {e}");
+                    }
+                }
+            },
+            "explorer-register",
+        ),
+        text(status.to_string())
+            .font(FONT_HINT)
+            .color(k.c.text_muted)
+            .key("explorer-register-status"),
+        text("Classic menu under Show more options. The Windows 11 top-level entry stays with the later installer.")
+            .font(FONT_HINT)
+            .color(k.c.text_muted)
+            .key("explorer-register-hint"),
+    ]
 }
 
 fn agent_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {

@@ -488,6 +488,8 @@ pub fn default_hotkeys() -> Hotkeys {
         ("paste-history", "Ctrl+Shift+V"),
         ("check-updates", "Ctrl+Shift+U"),
         ("toggle-app", "Ctrl+`"),
+        ("ssh-connect", "Ctrl+Shift+S"),
+        ("sftp-explorer", "Ctrl+Shift+E"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -600,6 +602,15 @@ pub struct SyncSettings {
     pub include_shell_memory: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SshSettings {
+    #[serde(default, rename = "defaultUser")]
+    pub default_user: String,
+    /// Reflects the in-app URL-scheme registration toggle (see protocol.rs).
+    #[serde(default, rename = "registerSchemes")]
+    pub register_schemes: bool,
+}
+
 pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -630,6 +641,8 @@ pub struct AppSettings {
     pub quake: QuakeSettings,
     #[serde(default)]
     pub sync: SyncSettings,
+    #[serde(default)]
+    pub ssh: SshSettings,
 }
 
 impl Default for AppSettings {
@@ -648,6 +661,7 @@ impl Default for AppSettings {
             tray: TraySettings::default(),
             quake: QuakeSettings::default(),
             sync: SyncSettings::default(),
+            ssh: SshSettings::default(),
         }
     }
 }
@@ -770,6 +784,7 @@ pub fn load_settings(path: &Path) -> SettingsLoad {
             overlay_section(&raw, "quake", &mut s.quake, &mut rejected);
             overlay_section(&raw, "plugins", &mut s.plugins, &mut rejected);
             overlay_section(&raw, "sync", &mut s.sync, &mut rejected);
+            overlay_section(&raw, "ssh", &mut s.ssh, &mut rejected);
             s
         }
     };

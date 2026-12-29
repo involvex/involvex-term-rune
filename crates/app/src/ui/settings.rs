@@ -36,6 +36,7 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
         SettingsSection::Agent => agent_body(s, k, layer),
         SettingsSection::Plugins => plugins_body(s, k),
         SettingsSection::Sync => sync_body(s, k),
+        SettingsSection::Ssh => ssh_body(s, k),
     };
 
     let mut nav = col().key("settings-nav").w(156.0).gap(4.0);
@@ -60,6 +61,7 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
                         SettingsSection::Agent => "agent",
                         SettingsSection::Plugins => "plugins",
                         SettingsSection::Sync => "sync",
+                        SettingsSection::Ssh => "ssh",
                     }
                 ))
                 .w_full()
@@ -137,6 +139,94 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(layout)
         .footer(footer)
         .build(k, layer);
+}
+
+fn ssh_body(s: &State, k: &Kit) -> El {
+    let registered = session::is_registered();
+    let status = if registered {
+        "sftp:// and ssh:// links currently open this app."
+    } else if s.settings.ssh.register_schemes {
+        "Registration looks stale (the app may have moved). Toggle off and on again."
+    } else {
+        "sftp:// and ssh:// links are not handled by this app."
+    };
+    col()
+        .key("settings-ssh")
+        .w_full()
+        .gap(12.0)
+        .child(section_title(k, "URL schemes"))
+        .child(
+            toggle(
+                k,
+                "Open sftp:// and ssh:// links in this app",
+                s.settings.ssh.register_schemes,
+                |st: &mut State| {
+                    let want = !st.settings.ssh.register_schemes;
+                    match session::set_registered(want) {
+                        Ok(()) => {
+                            st.settings.ssh.register_schemes = want;
+                            st.settings_note = if want {
+                                "Registered sftp:// and ssh:// handlers for this user."
+                                    .to_string()
+                            } else {
+                                "Removed sftp:// and ssh:// handlers.".to_string()
+                            };
+                        }
+                        Err(e) => {
+                            st.settings_note = format!("Registration failed: {e}");
+                        }
+                    }
+                },
+                "ssh-register-schemes",
+            ),
+        )
+        .child(
+            text(status.to_string())
+                .font(FONT_HINT)
+                .color(k.c.text_muted)
+                .key("ssh-register-status"),
+        )
+        .child(section_title(k, "Defaults"))
+        .child(labeled_input(
+            k,
+            "Default SSH user",
+            &s.edit_ssh_default_user,
+            "Leave blank to use your OS user name",
+            "ssh-default-user",
+            |st: &mut State| &mut st.edit_ssh_default_user,
+        ))
+        .child(
+            text("Used when a quick-connect or ssh:// URL has no user@ part.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted)
+                .key("ssh-default-user-hint"),
+        )
+        .child(section_title(k, "Sessions & trust"))
+        .child(
+            row()
+                .gap(8.0)
+                .child(
+                    Button::new("SSH sessions…")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|st: &mut State| {
+                            st.settings_open = false;
+                            st.open_connect_dialog();
+                        })
+                        .build(k)
+                        .key("ssh-open-connect"),
+                )
+                .child(
+                    Button::new("Forget all host keys")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|st: &mut State| {
+                            st.forget_all_host_keys();
+                            st.settings_note =
+                                "Forgot all trusted SSH host keys.".to_string();
+                        })
+                        .build(k)
+                        .key("ssh-forget-host-keys"),
+                ),
+        )
 }
 
 fn appearance_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {

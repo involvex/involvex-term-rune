@@ -27,6 +27,8 @@ pub const HOTKEY_ACTIONS: &[(&str, &str)] = &[
     ("next-mark", "Next mark"),
     ("check-updates", "Check for updates"),
     ("toggle-app", "Toggle app visibility"),
+    ("ssh-connect", "SSH connect"),
+    ("sftp-explorer", "SFTP explorer"),
 ];
 
 pub fn electron_to_accel(spec: &str) -> String {
@@ -213,6 +215,8 @@ pub fn dispatch(s: &mut State, ev: &KeyEvent) -> bool {
         "clear-buffer" => s.clear_focused_buffer(),
         "paste-history" => s.open_clipboard_history(),
         "toggle-app" => crate::shell::request(crate::shell::ShellRequest::ToggleApp),
+        "ssh-connect" => s.open_connect_dialog(),
+        "sftp-explorer" => s.open_explorer(),
         // Persist-only actions: consume the chord so it does not reach the shell.
         "mark-prompt" | "prev-mark" | "next-mark" | "check-updates" => {}
         _ => return false,

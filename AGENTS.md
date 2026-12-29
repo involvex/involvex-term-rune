@@ -7,7 +7,7 @@
 - `rune check --pins-only` — fail if rune URL/rev pins drift
 - `rune pins sync --rev <sha>` — bump rune crates together and refresh `.rune-pin.json`
 - `pwsh -File scripts/check-rune-pins.ps1` — same pin check without the rune CLI
-- `cargo test -p term -p session -p app --locked` — unit + headless shell tests
+- `cargo test -p ssh -p term -p session -p app --locked` — unit + headless shell tests (ssh engine test spins a localhost russh server fixture)
 - `cargo build --workspace --locked` — reproducible workspace build
 - `cargo clippy --workspace --locked -- -D warnings` — CI lint gate
 - `cargo run -p desktop` — run without hot patch
@@ -19,7 +19,8 @@
 - `crates/app` — OpenCode kit chrome (`view.rs` + `ui/` are hot-patchable)
 - `crates/desktop` — thin desktop binary (`app::run_desktop`; Windows GUI subsystem; `resources/icon.ico` + `icon.png`)
 - `crates/term` — portable-pty + alacritty_terminal VTE, OSC cwd sniff
-- `crates/session` — pane tree, full settings.json schema, git spawn, OpenCode poll/CLI argv, env hooks, CPU/mem sample
+- `crates/session` — pane tree, full settings.json schema, git spawn, OpenCode poll/CLI argv, env hooks, CPU/mem sample, SSH stores (`ssh-sessions.json`, `ssh-known-hosts.json`), `ssh://`/`sftp://` URL parsing + scheme registration (`protocol.rs`)
+- `crates/ssh` — russh engine: one tokio current-thread runtime per connection on its own thread; shell channel feeds the same VTE panes; SFTP subsystem + transfers on the same connection; auth secrets only via UI prompt channels, never logged or stored
 - `.agents/skills` — rune-ui / rune-cli / rune-kit
 
 ## Conventions
@@ -28,7 +29,7 @@
 - Prefer `rune_theme_opencode::kit` semantic colors for chrome; terminal grid default cells follow `settings.theme.fg` / `bg` (fresh-install defaults fg `#06D700` / bg `#000000`; existing `settings.json` stays).
 - Pad with `Cx::safe_area()` and `Cx::keyboard_inset()`.
 - Never `pty.write` shell init into a live session — inject OSC hooks via spawn args.
-- Settings live at `~/.involvex-term/settings.json` (unknown keys preserved on write). Full original Electron schema plus Rune extras (`schemaVersion`, ligatures, copyOnSelect, cursorBlink, cursorColor). `schemaVersion` / session `version` 1; missing versions migrate on load. Settings is live-apply (no Save) across eight tabs.
+- Settings live at `~/.involvex-term/settings.json` (unknown keys preserved on write). Full original Electron schema plus Rune extras (`schemaVersion`, ligatures, copyOnSelect, cursorBlink, cursorColor). `schemaVersion` / session `version` 1; missing versions migrate on load. Settings is live-apply (no Save) across nine tabs (the eight Electron tabs plus SSH).
 
 ## Gotchas
 
@@ -44,10 +45,13 @@
 - Chrome hotkeys come from `settings.hotkeys`. Ctrl+L / Ctrl+G / Ctrl+P and unmodified Tab stay with the shell even if remapped.
 - The Rune desktop is single-instance. A second `involvex-term` launch forwards argv over localhost (`rune-instance.lock` / `rune-instance.port` under `~/.involvex-term/`) and exits. The port file also holds a per-launch IPC token; the listener rejects argv without that token and caps each payload at 64 KiB. `sp` / `nt` apply after shells bootstrap. While the listener is up, `poll_state` arms a 50ms wake so a resting window still drains CLI commands. A second launch also shows a hidden window.
 - Desktop launch uses `App::keep_running`. Close-to-tray and quake hide the window without dropping `TermHub`. Tray Quit (or close when tray is off / close-to-tray is off) drops the hub and reaps ConPTY children.
+- SSH panes (`crates/ssh` + `TermHub::spawn_ssh`) share the exact `PaneHandle` plumbing and the 24-live budget with local PTYs; their writer is an mpsc to the russh service thread, resize sends `window_change`, and kill disconnects instead of reaping ConPTY. Restored SSH leaves (`sshSessionId`) reconnect on launch and prompt for auth — passwords/passphrases are never stored.
+- `ssh://` / `sftp://` links never connect silently: they queue a confirm prompt in `State.ssh` (host key TOFU then applies as usual). Scheme registration is per-user only (HKCU / XDG `.desktop`); `is_registered()` compares the stored command with the current exe so a moved portable exe reads as stale in Settings → SSH.
 
 ## Current work
 
 - Phase 1 feel-gate is done (`docs/AUDIT-phase1.md`). Single-instance argv (`sp` / `nt`) is wired for the Rune desktop. Tray and quake hide/show are wired. Plugins loader, Gist sync, updater, and Explorer stay Later. See `ROADMAP.md`. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
+- SSH/SFTP client is wired: PuTTY-like connect dialog (`Ctrl+Shift+S`), saved sessions, host-key TOFU prompts, two-pane SFTP explorer (`Ctrl+Shift+E` or pane menu on SSH panes), `ssh://`/`sftp://` confirm-then-open via single-instance forwarding, and the Settings → SSH registration toggle. No installer yet — the toggle self-registers HKCU (Windows) / XDG `.desktop` (Linux); a later Inno/MSIX installer writes the same keys.
 
 ## Learned preferences
 

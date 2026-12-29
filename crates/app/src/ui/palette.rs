@@ -71,6 +71,18 @@ pub fn catalog(s: &State) -> Vec<PaletteItem> {
             PaletteAction::OpenSnippets,
         ),
         item(
+            "cmd:ssh-connect",
+            "SSH connect…",
+            hotkey_hint(s, "ssh-connect", "Ctrl+Shift+S"),
+            PaletteAction::OpenSshConnect,
+        ),
+        item(
+            "cmd:sftp-explorer",
+            "SFTP explorer",
+            hotkey_hint(s, "sftp-explorer", "Ctrl+Shift+E"),
+            PaletteAction::OpenSftpExplorer,
+        ),
+        item(
             "cmd:opencode",
             "Open agent",
             hotkey_hint(s, "opencode", "Ctrl+Shift+O"),
@@ -116,6 +128,20 @@ pub fn catalog(s: &State) -> Vec<PaletteItem> {
             PaletteAction::ToggleCwd,
         ),
     ];
+
+    for sess in &s.ssh.sessions {
+        let hint = if sess.user.is_empty() {
+            format!("{}:{}", sess.host, sess.port)
+        } else {
+            format!("{}@{}:{}", sess.user, sess.host, sess.port)
+        };
+        items.push(item(
+            &format!("cmd:ssh-{}", sess.id),
+            &format!("SSH: {}", sess.title()),
+            hint,
+            PaletteAction::ConnectSsh(sess.id.clone()),
+        ));
+    }
 
     for (id, title) in &s.status.oc_sessions {
         items.push(item(

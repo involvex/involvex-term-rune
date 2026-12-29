@@ -51,10 +51,37 @@ impl EventListener for EventProxy {
     }
 }
 
+/// Byte sink for a pane: a live PTY writer, or an SSH connection handle
+/// whose input/resize/disconnect travel over its command channel.
+enum PaneWriter {
+    Pty(Box<dyn Write + Send>),
+    Ssh(ssh::SshHandle),
+}
+
+impl PaneWriter {
+    fn write_all(&mut self, bytes: &[u8]) -> Result<()> {
+        match self {
+            PaneWriter::Pty(w) => {
+                w.write_all(bytes).context("pty write")?;
+                w.flush().ok();
+                Ok(())
+            }
+            PaneWriter::Ssh(handle) => {
+                handle.write_input(bytes);
+                Ok(())
+            }
+        }
+    }
+
+    fn is_ssh(&self) -> bool {
+        matches!(self, PaneWriter::Ssh(_))
+    }
+}
+
 struct PaneInner {
     term: Term<EventProxy>,
     parser: Processor<StdSyncHandler>,
-    writer: Box<dyn Write + Send>,
+    writer: PaneWriter,
     cwd: PathBuf,
     geom: TermGeom,
     revision: u64,
@@ -69,7 +96,7 @@ struct PaneInner {
     /// Kept so the PTY stays open for the child lifetime.
     master: Option<Box<dyn MasterPty + Send>>,
     child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
-    child_killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
+    child_killer: Option<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
     pid: Option<u32>,
     selection: Option<TermSelection>,
     cols: u16,
@@ -145,9 +172,22 @@ impl PaneHandle {
 
     pub fn write(&self, bytes: &[u8]) -> Result<()> {
         let mut g = self.inner.lock();
-        g.writer.write_all(bytes).context("pty write")?;
-        g.writer.flush().ok();
-        Ok(())
+        g.writer.write_all(bytes)
+    }
+
+    /// Feed remote bytes into the VTE (SSH channel output). Mirrors what
+    /// the PTY reader thread does for local panes.
+    pub fn feed_output(&self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let mut g = self.inner.lock();
+        g.advance(bytes, &self.id.0);
+        self.rev.store(g.revision, Ordering::Release);
+    }
+
+    pub fn is_ssh(&self) -> bool {
+        self.inner.lock().writer.is_ssh()
     }
 
     /// Drain OSC-sniffed cwd + command lines (newest-ish order preserved).
@@ -169,17 +209,22 @@ impl PaneHandle {
         let geom = TermGeom::new(cols as usize, rows as usize);
         g.geom = geom;
         g.term.resize(geom);
-        let Some(master) = g.master.as_mut() else {
-            bail!("pty already closed");
-        };
-        master
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .context("pty resize")?;
+        match &mut g.writer {
+            PaneWriter::Ssh(handle) => handle.resize(cols, rows),
+            PaneWriter::Pty(_) => {
+                let Some(master) = g.master.as_mut() else {
+                    bail!("pty already closed");
+                };
+                master
+                    .resize(PtySize {
+                        rows,
+                        cols,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    })
+                    .context("pty resize")?;
+            }
+        }
         g.cols = cols;
         g.rows = rows;
         g.selection = None;
@@ -316,7 +361,12 @@ impl PaneHandle {
         let reader = {
             let mut g = self.inner.lock();
             g.alive.store(false, Ordering::Release);
-            let _ = g.child_killer.kill();
+            if let PaneWriter::Ssh(handle) = &g.writer {
+                handle.disconnect();
+            }
+            if let Some(killer) = g.child_killer.as_mut() {
+                let _ = killer.kill();
+            }
             // Drop the master so a blocked reader returns and the ConPTY child can exit.
             g.master.take();
             g.reader.take()
@@ -353,7 +403,6 @@ impl PaneInner {
         while let Ok(ev) = self.event_rx.try_recv() {
             if let Event::PtyWrite(text) = ev {
                 let _ = self.writer.write_all(text.as_bytes());
-                let _ = self.writer.flush();
             }
         }
     }
@@ -441,6 +490,10 @@ impl TermHub {
 
     pub fn set_waker(&self, waker: WakeFn) {
         *self.waker.lock() = Some(waker);
+    }
+
+    pub fn wake_fn(&self) -> Option<WakeFn> {
+        self.waker.lock().clone()
     }
 
     pub fn revision_signature(&self) -> u64 {
@@ -559,6 +612,71 @@ impl TermHub {
         Ok(arc)
     }
 
+    /// Register an SSH connection as a pane. The caller owns the
+    /// `SshHandle` lifecycle (connect/prompts/SFTP); this pane only
+    /// forwards input, resize, and disconnect to it. Counts against the
+    /// same live-pane budget as PTY panes.
+    pub fn spawn_ssh(
+        &self,
+        id: impl Into<String>,
+        handle: ssh::SshHandle,
+        cols: u16,
+        rows: u16,
+    ) -> Result<Arc<PaneHandle>> {
+        let id = id.into();
+        {
+            let panes = self.panes.lock();
+            if panes.len() >= MAX_LIVE_PTYS {
+                bail!("pane budget exceeded (max {MAX_LIVE_PTYS} live panes)");
+            }
+            if panes.contains_key(&id) {
+                bail!("pane `{id}` already exists");
+            }
+        }
+        let cols = cols.max(1);
+        let rows = rows.max(1);
+        let history = *self.scrollback.lock();
+        let theme = *self.theme.lock();
+        let (event_tx, event_rx) = mpsc::channel();
+        let proxy = EventProxy { tx: event_tx };
+        let geom = TermGeom::new(cols as usize, rows as usize);
+        let config = TermConfig {
+            scrolling_history: history,
+            ..TermConfig::default()
+        };
+        let term = Term::new(config, &geom, proxy);
+        let snapshot = extract_visible_with_theme(&term, 0, theme);
+        let inner = Arc::new(Mutex::new(PaneInner {
+            term,
+            parser: Processor::<StdSyncHandler>::new(),
+            writer: PaneWriter::Ssh(handle),
+            cwd: resolve_spawn_cwd(""),
+            geom,
+            theme,
+            revision: 0,
+            snapshot,
+            event_rx,
+            alive: Arc::new(AtomicBool::new(true)),
+            reader: None,
+            pending_commands: Vec::new(),
+            pending_dirs: Vec::new(),
+            master: None,
+            child: None,
+            child_killer: None,
+            pid: None,
+            selection: None,
+            cols,
+            rows,
+        }));
+        let arc = Arc::new(PaneHandle {
+            id: PaneId::new(id.clone()),
+            inner,
+            rev: Arc::new(AtomicU64::new(0)),
+        });
+        self.panes.lock().insert(id, arc.clone());
+        Ok(arc)
+    }
+
     /// Spawn using the built-in `cmd` profile on Windows so shutdown tests stay fast.
     #[cfg(test)]
     pub fn spawn_test_shell(&self, id: impl Into<String>) -> Result<Arc<PaneHandle>> {
@@ -657,7 +775,7 @@ fn spawn_pane(
     let inner = Arc::new(Mutex::new(PaneInner {
         term,
         parser: Processor::<StdSyncHandler>::new(),
-        writer,
+        writer: PaneWriter::Pty(writer),
         cwd,
         geom,
         theme,
@@ -670,7 +788,7 @@ fn spawn_pane(
         pending_dirs: Vec::new(),
         master: Some(pair.master),
         child: Some(child),
-        child_killer: killer,
+        child_killer: Some(killer),
         pid,
         selection: None,
         cols,

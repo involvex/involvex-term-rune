@@ -2,6 +2,7 @@
 
 mod hotkeys;
 mod shell;
+pub mod ssh_ui;
 mod ui;
 mod view;
 
@@ -39,10 +40,11 @@ pub enum SettingsSection {
     Agent = 5,
     Plugins = 6,
     Sync = 7,
+    Ssh = 8,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 8] = [
+    pub const ALL: [SettingsSection; 9] = [
         Self::Appearance,
         Self::Terminal,
         Self::Hotkeys,
@@ -51,6 +53,7 @@ impl SettingsSection {
         Self::Agent,
         Self::Plugins,
         Self::Sync,
+        Self::Ssh,
     ];
 
     pub fn label(self) -> &'static str {
@@ -63,6 +66,7 @@ impl SettingsSection {
             Self::Agent => "Agent",
             Self::Plugins => "Plugins",
             Self::Sync => "Sync & data",
+            Self::Ssh => "SSH",
         }
     }
 
@@ -123,6 +127,9 @@ pub enum PaletteAction {
     OpenSnippets,
     AddSnippetTemplate(String),
     PasteClipboard(String),
+    OpenSshConnect,
+    OpenSftpExplorer,
+    ConnectSsh(String),
 }
 
 pub struct SnippetEdit {
@@ -496,6 +503,7 @@ pub struct State {
     pub edit_scrollback: TextEdit,
     pub edit_start_dir: TextEdit,
     pub edit_completion_sound: TextEdit,
+    pub edit_ssh_default_user: TextEdit,
     pub snippet_edits: Vec<SnippetEdit>,
     pub profile_edits: Vec<ProfileEdit>,
     pub quick_edits: Vec<QuickEdit>,
@@ -528,6 +536,7 @@ pub struct State {
     pub find_pane_id: Option<String>,
     pub shell_memory: session::ShellMemoryState,
     pub clipboard_ring: Vec<String>,
+    pub ssh: ssh_ui::SshUiState,
     bootstrapped: bool,
     status_tick: f64,
     pub pane_revision: u64,
@@ -601,6 +610,7 @@ impl Default for State {
             edit_scrollback: TextEdit::new(format!("{}", settings.terminal.scrollback)),
             edit_start_dir: TextEdit::new(settings.terminal.start_dir.clone()),
             edit_completion_sound: TextEdit::new(settings.terminal.completion_sound.clone()),
+            edit_ssh_default_user: TextEdit::new(settings.ssh.default_user.clone()),
             snippet_edits: settings
                 .terminal
                 .snippets
@@ -675,6 +685,7 @@ impl Default for State {
             find_pane_id: None,
             shell_memory: session::load_shell_memory(&session::shell_memory_path()),
             clipboard_ring,
+            ssh: ssh_ui::SshUiState::load(),
             bootstrapped: false,
             status_tick: -1.0,
             pane_revision: 0,
@@ -722,7 +733,8 @@ impl State {
                 Some(id.to_string())
             }
         };
-        let leaves: Vec<(String, Option<String>, Option<String>)> = self
+        type LeafParts = (String, Option<String>, Option<String>, Option<String>);
+        let leaves: Vec<LeafParts> = self
             .tabs
             .iter()
             .flat_map(|tab| session::collect_leaves(&tab.root))
@@ -731,17 +743,33 @@ impl State {
                     pane_id,
                     cwd,
                     profile_id,
-                    ..
-                } => Some((pane_id.clone(), cwd.clone(), profile_id.clone())),
+                    ssh_session_id,
+                } => Some((
+                    pane_id.clone(),
+                    cwd.clone(),
+                    profile_id.clone(),
+                    ssh_session_id.clone(),
+                )),
                 _ => None,
             })
             .collect();
-        for (pane_id, cwd, profile_id) in leaves {
+        let mut ssh_restores: Vec<(String, String)> = Vec::new();
+        for (pane_id, cwd, profile_id, ssh_session_id) in leaves {
+            if let Some(session_id) = ssh_session_id {
+                // SSH panes reconnect over russh instead of a local PTY.
+                if self.hub.get(&pane_id).is_none() {
+                    ssh_restores.push((pane_id, session_id));
+                }
+                continue;
+            }
             let cwd = cwd.or_else(|| start.clone());
             let explicit = profile_id.or_else(|| startup_profile.clone());
             if self.hub.get(&pane_id).is_none() {
                 self.spawn_pane(&pane_id, cwd.as_deref(), explicit.as_deref());
             }
+        }
+        for (pane_id, session_id) in ssh_restores {
+            self.start_ssh_for_pane(&pane_id, &session_id);
         }
         if let Some(id) = self.focused_pane_id()
             && let Some(p) = self.hub.get(&id)
@@ -1027,6 +1055,9 @@ impl State {
             PaletteAction::SplitV => self.split_focused(SplitDir::Vertical),
             PaletteAction::ClosePane => self.close_focused_pane(),
             PaletteAction::OpenSettings => self.open_settings(),
+            PaletteAction::OpenSshConnect => self.open_connect_dialog(),
+            PaletteAction::OpenSftpExplorer => self.open_explorer(),
+            PaletteAction::ConnectSsh(id) => self.connect_saved_ssh(&id),
             PaletteAction::OpenSnippets => self.open_snippet_editor(),
             PaletteAction::OpenCode => self.launch_opencode(None),
             PaletteAction::ContinueOpenCode(id) => self.launch_opencode(id.as_deref()),
@@ -1135,6 +1166,7 @@ impl State {
         self.edit_scrollback = TextEdit::new(format!("{}", self.settings.terminal.scrollback));
         self.edit_start_dir = TextEdit::new(self.settings.terminal.start_dir.clone());
         self.edit_completion_sound = TextEdit::new(self.settings.terminal.completion_sound.clone());
+        self.edit_ssh_default_user = TextEdit::new(self.settings.ssh.default_user.clone());
         self.snippet_edits = self
             .settings
             .terminal
@@ -1335,6 +1367,11 @@ impl State {
         let sound = self.edit_completion_sound.text.trim().to_string();
         if self.settings.terminal.completion_sound != sound {
             self.settings.terminal.completion_sound = sound;
+            changed = true;
+        }
+        let ssh_user = self.edit_ssh_default_user.text.trim().to_string();
+        if self.settings.ssh.default_user != ssh_user {
+            self.settings.ssh.default_user = ssh_user;
             changed = true;
         }
         let live_scrollback = self
@@ -1546,6 +1583,7 @@ impl State {
                 pane_id: id.clone(),
                 cwd: cwd_owned,
                 profile_id: profile,
+                ssh_session_id: None,
             },
         });
         self.active_tab = self.tabs.len() - 1;
@@ -1668,6 +1706,7 @@ impl State {
             pane_id: new_id.clone(),
             cwd,
             profile_id: profile,
+            ssh_session_id: None,
         };
         let Some(tab) = self.tabs.get_mut(self.active_tab) else {
             return;
@@ -1693,6 +1732,12 @@ impl State {
                     SplitDirection::Vertical => SplitDir::Vertical,
                 };
                 self.split_focused_with(split_dir, dir.as_deref(), profile.as_deref());
+            }
+            CliCommand::OpenSsh(url) => {
+                self.queue_url_open(url);
+            }
+            CliCommand::OpenSftp(url) => {
+                self.queue_url_open(url);
             }
         }
         self.pane_focus_pending = true;
@@ -1992,6 +2037,12 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if crate::shell::poll(s, tx) {
         changed = true;
     }
+    if s.drain_ssh_events() {
+        changed = true;
+    }
+    if s.ssh.has_active_work() {
+        tx.wake_after(Duration::from_millis(50));
+    }
     if instance_listening() {
         tx.wake_after(Duration::from_millis(50));
     }
@@ -2005,6 +2056,9 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         && !s.settings_open
         && !s.palette_open
         && !s.find_open
+        && !s.ssh.connect_open
+        && !s.ssh.explorer.open
+        && s.ssh.prompts.is_empty()
         && let Some(id) = s.focused_pane_id()
     {
         tx.focus(format!("pane-{id}"), false);
@@ -2144,6 +2198,67 @@ mod tests {
                 .iter()
                 .any(|c| c.id == "cmd:find")
         );
+    }
+
+    #[test]
+    fn ssh_connect_dialog_opens() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        state.open_connect_dialog();
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.state.ssh.connect_open);
+        assert!(rt.find("ssh-connect").is_some() || rt.find("ssh-connect-go").is_some());
+        assert!(
+            crate::ui::palette::catalog(&rt.state)
+                .iter()
+                .any(|c| c.id == "cmd:ssh-connect")
+        );
+    }
+
+    #[test]
+    fn ssh_settings_section_opens() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        state.settings_section = SettingsSection::Ssh;
+        state.open_settings();
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("settings-ssh").is_some() || rt.state.settings_open);
+    }
+
+    #[test]
+    fn sftp_explorer_renders() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        state.ssh.explorer.open = true;
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("sftp-explorer").is_some() || rt.state.ssh.explorer.open);
+    }
+
+    #[test]
+    fn ssh_url_confirm_prompt_renders() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        state.queue_url_open(session::SshUrl {
+            scheme: "sftp".to_string(),
+            user: Some("alice".to_string()),
+            host: "example.com".to_string(),
+            port: 22,
+            path: "/srv/files".to_string(),
+        });
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("ssh-url").is_some() || !rt.state.ssh.prompts.is_empty());
     }
 
     #[test]

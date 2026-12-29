@@ -467,6 +467,8 @@ fn context_menu(
     let pid_history = pane_id.to_string();
     let pid_all = pane_id.to_string();
     let pid_clear = pane_id.to_string();
+    let pid_sftp = pane_id.to_string();
+    let show_sftp = s.hub.get(pane_id).is_some_and(|h| h.is_ssh());
     let show_history = !s.clipboard_ring.is_empty();
     let mut menu = col()
         .key(format!("pane-{pane_id}-menu"))
@@ -514,6 +516,12 @@ fn context_menu(
         menu = menu.child(menu_item(k, "Paste from history", move |st, _tx| {
             st.focus_pane(pid_history.clone());
             st.open_clipboard_history();
+            st.term_menu = None;
+        }));
+    }
+    if show_sftp {
+        menu = menu.child(menu_item(k, "Open SFTP explorer", move |st, _tx| {
+            st.open_explorer_for_pane(&pid_sftp);
             st.term_menu = None;
         }));
     }

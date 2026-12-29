@@ -13,6 +13,7 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 ## Done
 
+- [x] SSH/SFTP client: PuTTY-like connect dialog + saved sessions, russh terminal panes, two-pane SFTP explorer with transfer queue, `ssh://`/`sftp://` URL confirm-and-open, in-app scheme registration toggle (real installer still Later)
 - [x] Tray icon, close/minimize to tray, quake dropdown, and `toggle-app` hide/show
 - [x] Single-instance argv (`sp` / `nt`) for `@involvex/term` CLI
 - [x] Phase 1 feel-gate: Windows GUI vs Windows Terminal on 26.12.2026; confirmed failures fixed (`docs/AUDIT-phase1.md`)

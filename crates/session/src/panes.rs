@@ -30,6 +30,9 @@ pub enum PaneNode {
         cwd: Option<String>,
         #[serde(default, rename = "profileId", skip_serializing_if = "Option::is_none")]
         profile_id: Option<String>,
+        /// Saved SSH session id when this leaf is an SSH pane (`ssh-sessions.json`).
+        #[serde(default, rename = "sshSessionId", skip_serializing_if = "Option::is_none")]
+        ssh_session_id: Option<String>,
     },
     Split {
         id: String,
@@ -46,6 +49,15 @@ impl PaneNode {
             pane_id: pane_id.into(),
             cwd: None,
             profile_id: None,
+            ssh_session_id: None,
+        }
+    }
+
+    /// The saved SSH session id for a leaf pane, if any.
+    pub fn ssh_session_id(&self) -> Option<&str> {
+        match self {
+            PaneNode::Leaf { ssh_session_id, .. } => ssh_session_id.as_deref(),
+            PaneNode::Split { .. } => None,
         }
     }
 }

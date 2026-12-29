@@ -181,8 +181,10 @@ pub async fn upload(
             if let Ok(meta) = std::fs::metadata(local) {
                 let mode = meta.permissions().mode();
                 if mode & 0o111 != 0 {
-                    let mut attrs = russh_sftp::protocol::FileAttributes::default();
-                    attrs.permissions = Some(mode & 0o777);
+                    let attrs = russh_sftp::protocol::FileAttributes {
+                        permissions: Some(mode & 0o777),
+                        ..Default::default()
+                    };
                     let _ = sftp.set_metadata(remote, attrs).await;
                 }
             }

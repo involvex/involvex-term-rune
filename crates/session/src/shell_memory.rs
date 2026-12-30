@@ -1,7 +1,8 @@
 //! Machine-local shell memory: recent directories + recent commands.
-//! Lives at `~/.involvex-term/shell-memory.json` (shared with Electron; no gist sync).
-//! Rune's live clipboard history is `clipboard-ring.json`. This file still
-//! round-trips Electron `clipboardRing` so a Rune save does not drop it.
+//! Lives at `~/.involvex-term/shell-memory.json` (shared with Electron).
+//! Portable gist export/import lives in `settings_sync` and never includes
+//! `clipboardRing`. Rune's live clipboard history is `clipboard-ring.json`.
+//! This file still round-trips Electron `clipboardRing` so a Rune save does not drop it.
 
 use serde::{Deserialize, Serialize};
 use std::fs;

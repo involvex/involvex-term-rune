@@ -21,7 +21,7 @@
 - `crates/app` — OpenCode kit chrome (`view.rs` + `ui/` are hot-patchable)
 - `crates/desktop` — thin desktop binary (`app::run_desktop`; Windows GUI subsystem; `resources/icon.ico` + `icon.png`)
 - `crates/term` — portable-pty + alacritty_terminal VTE, OSC cwd sniff
-- `crates/session` — pane tree, full settings.json schema, git spawn, OpenCode poll/CLI argv, env hooks, CPU/mem sample, SSH stores (`ssh-sessions.json`, `ssh-known-hosts.json`), `ssh://`/`sftp://` URL parsing + scheme registration (`protocol.rs`), Explorer context-menu verbs (`explorer_menu.rs`)
+- `crates/session` — pane tree, full settings.json schema, git spawn, OpenCode poll/CLI argv, env hooks, CPU/mem sample, SSH stores (`ssh-sessions.json`, `ssh-known-hosts.json`), `ssh://`/`sftp://` URL parsing + scheme registration (`protocol.rs`), Explorer context-menu verbs (`explorer_menu.rs`), Gist sync (`settings_sync.rs`, `sync.json`)
 - `crates/ssh` — russh engine: one tokio current-thread runtime per connection on its own thread; shell channel feeds the same VTE panes; SFTP subsystem + transfers on the same connection; auth secrets only via UI prompt channels, never logged or stored
 - `native/explorer-command` — Win11 IExplorerCommand DLL + sparse MSIX (`dev.involvex.term.explorer`, CLSID shared with Electron)
 - `installer/windows` — per-user Inno Setup (`involvex-term.iss`); writes the same HKCU Explorer verbs as `explorer_menu.rs`
@@ -55,7 +55,7 @@
 
 ## Current work
 
-- Phase 1 feel-gate is done (`docs/AUDIT-phase1.md`). Single-instance argv (`sp` / `nt`) is wired for the Rune desktop. Tray and quake hide/show are wired. Classic Explorer context-menu install is wired. Per-user Inno setup + Win11 sparse Explorer MSIX are wired (`scripts/build-installer.ps1`). Pane a11y polish is wired (labels, focus cycle, keyboard pane menu). Plugins loader, Gist sync, and updater stay Later. See `ROADMAP.md`. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
+- Phase 1 feel-gate is done (`docs/AUDIT-phase1.md`). Single-instance argv (`sp` / `nt`) is wired for the Rune desktop. Tray and quake hide/show are wired. Classic Explorer context-menu install is wired. Per-user Inno setup + Win11 sparse Explorer MSIX are wired (`scripts/build-installer.ps1`). Pane a11y polish is wired (labels, focus cycle, keyboard pane menu). Gist sync is wired (Device Flow, push/pull, startup pull; token only in `~/.involvex-term/sync.json`). Plugins loader and updater stay Later. See `ROADMAP.md`. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
 - SSH/SFTP client is wired: PuTTY-like connect dialog (`Ctrl+Shift+S`), saved sessions, host-key TOFU prompts, two-pane SFTP explorer (`Ctrl+Shift+E` or pane menu on SSH panes), `ssh://`/`sftp://` confirm-then-open via single-instance forwarding, and the Settings → SSH registration toggle. The installer does not write scheme keys — the toggle still self-registers HKCU (Windows) / XDG `.desktop` (Linux).
 
 ## Learned preferences
@@ -69,7 +69,7 @@
 - VTE is `alacritty_terminal` 0.25; PTY is `portable-pty` 0.9 (ConPTY on Windows).
 - Panic/crash logs go to `~/.involvex-term/logs/crash-<millis>.log`.
 - Quitting the app drops `TermHub`, which kills ConPTY children, joins reader threads, and waits. Hiding to tray or quake keeps the hub alive.
-- Shared Electron settings include `terminal.profiles`, `hotkeys`, `window`, `tray`, `quake`, `plugins`, and `sync`; a Rune save must round-trip those keys. `window.explorerContextMenu` is a Rune extra (Electron uses the registry as source of truth).
+- Shared Electron settings include `terminal.profiles`, `hotkeys`, `window`, `tray`, `quake`, `plugins`, and `sync`; a Rune save must round-trip those keys. `window.explorerContextMenu` is a Rune extra (Electron uses the registry as source of truth). Gist sync state is `~/.involvex-term/sync.json`; the OAuth token never goes into `settings.json` or the gist file `involvex-term-settings.json`.
 - Explorer context menu is Windows-only: Settings → Window writes the same HKCU `InvolvexTerm` verbs as Electron (`Directory`, `Directory\Background`, `Drive`) with `"<exe>" nt -d "%V"`. Uninstall/toggle deletes only those three keys. Drive stays classic — the Win11 schema has no Drive ItemType.
 - Window size on launch comes from `settings.window.width` / `height`.
 - Installers: per-user Inno to `%LOCALAPPDATA%\Programs\Involvex Term`. Sparse identity `dev.involvex.term.explorer` / Publisher `CN=involvex` / CLSID `A1B2C3D4-E5F6-7890-ABCD-EF1234567890` match Electron so the last external-location registration wins. Unsigned unless `INVOLVEX_SIGN_PFX` is set; unsigned sparse sideload needs Developer Mode. Build with `scripts/build-installer.ps1`.

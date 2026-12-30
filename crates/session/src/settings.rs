@@ -490,6 +490,10 @@ pub fn default_hotkeys() -> Hotkeys {
         ("toggle-app", "Ctrl+`"),
         ("ssh-connect", "Ctrl+Shift+S"),
         ("sftp-explorer", "Ctrl+Shift+E"),
+        ("focus-next-pane", "Ctrl+Alt+Right"),
+        ("focus-prev-pane", "Ctrl+Alt+Left"),
+        ("resize-split-grow", "Ctrl+Alt+="),
+        ("resize-split-shrink", "Ctrl+Alt+-"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))

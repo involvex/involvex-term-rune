@@ -16,8 +16,8 @@ use session::{
 use crate::State;
 
 pub enum SyncResult {
-    DeviceReady(DeviceCodePending),
-    LoginDone(Result<SyncStatus, String>),
+    DeviceReady(u64, DeviceCodePending),
+    LoginDone(u64, Result<SyncStatus, String>),
     Push(PushOutcome),
     Pull(Result<PullOutcome, String>),
     StartupPull(Result<Option<PullOutcome>, String>),
@@ -36,6 +36,7 @@ pub struct SyncUiState {
     pub confirm_remote_at: Option<u64>,
     pub client_id_edit: TextEdit,
     pub cancel: Arc<AtomicBool>,
+    login_gen: u64,
     tx: Sender<SyncResult>,
     rx: Receiver<SyncResult>,
     startup_started: bool,
@@ -55,6 +56,7 @@ impl SyncUiState {
             confirm_remote_at: None,
             client_id_edit: TextEdit::new(""),
             cancel: Arc::new(AtomicBool::new(false)),
+            login_gen: 0,
             tx,
             rx,
             startup_started: false,
@@ -133,25 +135,34 @@ impl State {
         self.sync.confirm_remote_at = None;
         self.sync.cancel.store(true, Ordering::Relaxed);
         self.sync.cancel = Arc::new(AtomicBool::new(false));
+        self.sync.login_gen = self.sync.login_gen.wrapping_add(1);
+        let login_id = self.sync.login_gen;
         let cancel = self.sync.cancel.clone();
         let tx = self.sync.tx.clone();
         thread::spawn(move || {
             let device = match session::start_device_login() {
                 Ok(device) => device,
                 Err(error) => {
-                    let _ = tx.send(SyncResult::LoginDone(Err(error)));
+                    let _ = tx.send(SyncResult::LoginDone(login_id, Err(error)));
                     return;
                 }
             };
-            let _ = tx.send(SyncResult::DeviceReady(device.clone()));
+            let _ = tx.send(SyncResult::DeviceReady(login_id, device.clone()));
             let client_id = session::resolve_client_id(&session::load_sync_state());
             match session::poll_access_token(&client_id, &device, &cancel) {
                 Ok((token, login)) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        let _ = tx.send(SyncResult::LoginDone(
+                            login_id,
+                            Err("Login canceled".into()),
+                        ));
+                        return;
+                    }
                     let finished = session::finish_device_login(&token, login);
-                    let _ = tx.send(SyncResult::LoginDone(finished));
+                    let _ = tx.send(SyncResult::LoginDone(login_id, finished));
                 }
                 Err(error) => {
-                    let _ = tx.send(SyncResult::LoginDone(Err(error)));
+                    let _ = tx.send(SyncResult::LoginDone(login_id, Err(error)));
                 }
             }
         });
@@ -159,6 +170,7 @@ impl State {
 
     pub fn cancel_sync_login(&mut self) {
         self.sync.cancel.store(true, Ordering::Relaxed);
+        self.sync.login_gen = self.sync.login_gen.wrapping_add(1);
         self.sync.pending_code = None;
         self.sync.pending_uri = None;
         self.sync.busy = false;
@@ -247,7 +259,10 @@ impl State {
         while let Ok(result) = self.sync.rx.try_recv() {
             changed = true;
             match result {
-                SyncResult::DeviceReady(device) => {
+                SyncResult::DeviceReady(login_id, device) => {
+                    if login_id != self.sync.login_gen {
+                        continue;
+                    }
                     let open = device
                         .verification_uri_complete
                         .clone()
@@ -256,7 +271,10 @@ impl State {
                     self.sync.pending_uri = Some(device.verification_uri);
                     let _ = session::open_target(&open);
                 }
-                SyncResult::LoginDone(result) => {
+                SyncResult::LoginDone(login_id, result) => {
+                    if login_id != self.sync.login_gen {
+                        continue;
+                    }
                     self.sync.busy = false;
                     self.sync.pending_code = None;
                     self.sync.pending_uri = None;

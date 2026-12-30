@@ -484,18 +484,59 @@ pub fn save_sync_state_to(path: &Path, next: SyncState) -> SyncState {
     }
     let text = serde_json::to_string_pretty(&parsed).unwrap_or_else(|_| "{}".into());
     let tmp = path.with_extension("json.tmp");
-    if fs::write(&tmp, &text).is_ok() {
-        let _ = fs::rename(&tmp, path).or_else(|_| {
+    if write_sync_tmp(&tmp, &text).is_ok() {
+        let renamed = fs::rename(&tmp, path).or_else(|_| {
             fs::copy(&tmp, path)?;
             fs::remove_file(&tmp)
         });
+        if renamed.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+    } else {
+        let _ = fs::remove_file(&tmp);
     }
+    restrict_sync_file(path);
+    parsed
+}
+
+fn write_sync_tmp(tmp: &Path, text: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(tmp, text)
+    }
+}
+
+fn restrict_sync_file(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
     }
-    parsed
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+/// GitHub gist `raw_url` hosts that may receive the OAuth bearer token.
+pub fn gist_raw_url_allowed(raw_url: &str) -> bool {
+    let url = raw_url.trim();
+    url.starts_with("https://gist.githubusercontent.com/")
+        || url.starts_with("https://api.github.com/")
 }
 
 fn with_sync_state<T>(f: impl FnOnce(&mut SyncState) -> T) -> T {
@@ -1274,6 +1315,13 @@ fn read_gist_portable(
 }
 
 fn download_raw(token: &str, raw_url: &str) -> Result<String, GithubApiError> {
+    if !gist_raw_url_allowed(raw_url) {
+        return Err(GithubApiError {
+            message: "download gist content failed: raw URL host is not GitHub".into(),
+            operation: "download gist content".into(),
+            status: None,
+        });
+    }
     let agent = agent();
     let result = agent
         .get(raw_url)
@@ -1729,6 +1777,18 @@ mod tests {
         assert_eq!(again, loaded);
         let missing = load_sync_state_from(&dir.path().join("nope.json"));
         assert_eq!(missing, SyncState::default());
+    }
+
+    #[test]
+    fn gist_raw_url_rejects_non_github_hosts() {
+        assert!(gist_raw_url_allowed(
+            "https://gist.githubusercontent.com/involvex/abc/raw/file.json"
+        ));
+        assert!(gist_raw_url_allowed("https://api.github.com/gists/abc/raw"));
+        assert!(!gist_raw_url_allowed("https://evil.example/raw"));
+        assert!(!gist_raw_url_allowed(
+            "http://gist.githubusercontent.com/involvex/abc/raw/file.json"
+        ));
     }
 
     #[test]

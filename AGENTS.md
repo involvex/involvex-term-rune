@@ -42,6 +42,7 @@
 - Prefer shared `CARGO_TARGET_DIR`; avoid `[build] target-dir` in `.cargo/config.toml`.
 - Pane budgets: 10 tabs / 20 panes / 6 per tab / hard cap 24 live PTYs.
 - Adding fields on `State` restarts under `rune dev`; keep grid data behind `Arc` handles.
+- Pane snapshots are published as `Arc<VisibleSnapshot>`. `PaneHandle::snapshot()` clones that Arc and only extracts when the PTY/SSH path marked the grid dirty. `advance()` parses and bumps revision without extracting so flood output does not rebuild the visible grid under the pane mutex on every chunk.
 - Resting windows only poll when `Tx::wake_after` is armed. Cursor blink must schedule the next wake from `poll_state`, or the caret freezes until the next key/PTY/footer event. While Settings is open, poll also live-applies edits and arms a 50ms wake.
 - Clear buffer from the pane menu sends `ESC[2J ESC[3J ESC[H` into the VTE. If the last visible line looks like a prompt, it also writes `^C` so the shell reprints the prompt without running a half-typed line. A running foreground command is left alone. Do not send Ctrl+L; that chord belongs to the shell.
 - If the `pwsh` profile cannot start (broken WindowsApps alias), `TermHub::spawn` falls back to Windows PowerShell, then cmd. Other profiles do not fall back.
@@ -57,6 +58,7 @@
 
 - Phase 1 feel-gate is done (`docs/AUDIT-phase1.md`). Single-instance argv (`sp` / `nt`) is wired for the Rune desktop. Tray and quake hide/show are wired. Classic Explorer context-menu install is wired. Per-user Inno setup + Win11 sparse Explorer MSIX are wired (`scripts/build-installer.ps1`). Pane a11y polish is wired (labels, focus cycle, keyboard pane menu). Gist sync is wired (Device Flow, push/pull, startup pull; token only in `~/.involvex-term/sync.json`). Plugins loader and updater stay Later. See `ROADMAP.md`. Rune pin: `080b6271e3f0d3e15b2d7c0a718265217a6a8084`.
 - SSH/SFTP client is wired: PuTTY-like connect dialog (`Ctrl+Shift+S`), saved sessions, host-key TOFU prompts, two-pane SFTP explorer (`Ctrl+Shift+E` or pane menu on SSH panes), `ssh://`/`sftp://` confirm-then-open via single-instance forwarding, and the Settings → SSH registration toggle. The installer does not write scheme keys — the toggle still self-registers HKCU (Windows) / XDG `.desktop` (Linux).
+- Snapshot/mutex decoupling is wired: pane output marks the VTE dirty, and the UI reads a published `Arc` snapshot refreshed at most once per poll.
 
 ## Learned preferences
 

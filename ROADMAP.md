@@ -18,16 +18,17 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 ## Later
 
-1. Snapshot/mutex decoupling if flood or echo trails Windows Terminal
-2. Share pane a11y polish: free announcement draft in SHARE.md
-3. Share Gist sync: free announcement draft in SHARE.md
-4. Updater download/install behind the check-only item: verify the published `.sha256` before running Setup
-5. Acrylic/Mica backdrop (Rune window backdrop API is not present in the current pin)
-6. OS toast notifications for background bells (needs an external crate)
-7. Plugin loader (Node embedding remains out of scope)
+1. Share pane a11y polish: free announcement draft in SHARE.md
+2. Share Gist sync: free announcement draft in SHARE.md
+3. Updater download/install behind the check-only item: verify the published `.sha256` before running Setup
+4. Acrylic/Mica backdrop (Rune window backdrop API is not present in the current pin)
+5. OS toast notifications for background bells (needs an external crate)
+6. Plugin loader (Node embedding remains out of scope)
+7. Split the pane writer lock if echo still trails Windows Terminal after snapshot coalescing
 
 ## Done
 
+- [x] Snapshot/mutex decoupling: PTY/SSH output marks the grid dirty instead of extracting every chunk; `PaneHandle::snapshot()` publishes an `Arc` and extracts at most once per refresh so flood output does not stall echo
 - [x] Gist sync: GitHub Device Flow sign-in, private gist push/pull with overwrite confirm, token check, client-ID override, shell-memory opt-in, and startup pull — shared `~/.involvex-term/sync.json` and `involvex-term-settings.json` with Electron
 - [x] Pane a11y polish: human pane labels, Ctrl+Alt+Left/Right focus cycle, Shift+F10 / Menu pane menu, labeled divider and scrollbar; Tab stays with the shell so Ctrl+Alt+= / Ctrl+Alt+- grow and shrink the focused pane
 - [x] Installers: per-user Inno setup exe plus Win11 sparse Explorer MSIX (`scripts/build-installer.ps1`); classic HKCU verbs stay the fallback; unsigned unless `INVOLVEX_SIGN_PFX` is set

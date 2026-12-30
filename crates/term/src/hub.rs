@@ -14,7 +14,7 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::term::{Config as TermConfig, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use anyhow::{Context, Result, bail};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, PtySystem, native_pty_system};
 
 use crate::cwd::{self, clear_pending};
@@ -85,7 +85,11 @@ struct PaneInner {
     cwd: PathBuf,
     geom: TermGeom,
     revision: u64,
-    snapshot: VisibleSnapshot,
+    snapshot: Arc<VisibleSnapshot>,
+    /// True when the VTE changed since the last extract. The PTY/SSH path sets
+    /// this instead of extracting so flood output does not rebuild the grid
+    /// under the pane lock on every chunk.
+    dirty: bool,
     event_rx: Receiver<Event>,
     alive: Arc<AtomicBool>,
     reader: Option<JoinHandle<()>>,
@@ -102,6 +106,8 @@ struct PaneInner {
     cols: u16,
     rows: u16,
     theme: ThemeColors,
+    #[cfg(test)]
+    extracts: u64,
 }
 
 pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
@@ -110,6 +116,8 @@ pub struct PaneHandle {
     id: PaneId,
     inner: Arc<Mutex<PaneInner>>,
     rev: Arc<AtomicU64>,
+    /// Last published grid. Readers clone the `Arc` without waiting on VTE parse.
+    published: Arc<RwLock<Arc<VisibleSnapshot>>>,
 }
 
 impl PaneHandle {
@@ -121,19 +129,44 @@ impl PaneHandle {
         self.rev.load(Ordering::Acquire)
     }
 
-    pub fn snapshot(&self) -> VisibleSnapshot {
+    pub fn snapshot(&self) -> Arc<VisibleSnapshot> {
+        let published = self.published.read().clone();
+        if published.revision == self.rev.load(Ordering::Acquire) {
+            return published;
+        }
+        self.refresh_snapshot()
+    }
+
+    fn publish(&self, snap: Arc<VisibleSnapshot>) {
+        *self.published.write() = snap;
+    }
+
+    fn refresh_snapshot(&self) -> Arc<VisibleSnapshot> {
         let mut g = self.inner.lock();
         g.drain_events();
-        g.snapshot.clone()
+        let snap = g.ensure_snapshot();
+        self.rev.store(g.revision, Ordering::Release);
+        drop(g);
+        self.publish(Arc::clone(&snap));
+        snap
+    }
+
+    fn commit_ui_snapshot(&self, g: &mut PaneInner) -> Arc<VisibleSnapshot> {
+        let snap = g.bump();
+        self.rev.store(g.revision, Ordering::Release);
+        snap
     }
 
     fn set_theme(&self, theme: ThemeColors) {
-        let mut g = self.inner.lock();
-        if g.theme == theme {
-            return;
-        }
-        g.theme = theme;
-        g.bump();
+        let snap = {
+            let mut g = self.inner.lock();
+            if g.theme == theme {
+                return;
+            }
+            g.theme = theme;
+            self.commit_ui_snapshot(&mut g)
+        };
+        self.publish(snap);
     }
 
     pub fn app_cursor(&self) -> bool {
@@ -141,24 +174,30 @@ impl PaneHandle {
     }
 
     pub fn clear_buffer(&self) {
-        let mut g = self.inner.lock();
-        // Check the last visible line before wiping the VTE; the cleared snapshot has no prompt.
-        let at_prompt = g
-            .snapshot
-            .lines
-            .iter()
-            .rev()
-            .map(|line| line.text.trim_end())
-            .find(|text| !text.is_empty())
-            .is_some_and(|text| text.contains('>') || text.ends_with('$') || text.ends_with('#'));
-        // MutexGuard does not split-borrow fields; rebind so parser + term can be borrowed together.
-        let inner = &mut *g;
-        inner
-            .parser
-            .advance(&mut inner.term, b"\x1b[2J\x1b[3J\x1b[H");
-        g.selection = None;
-        g.bump();
-        drop(g);
+        let at_prompt = {
+            let mut g = self.inner.lock();
+            // Check the last visible line before wiping the VTE; the cleared snapshot has no prompt.
+            let snap = g.ensure_snapshot();
+            let at_prompt = snap
+                .lines
+                .iter()
+                .rev()
+                .map(|line| line.text.trim_end())
+                .find(|text| !text.is_empty())
+                .is_some_and(|text| {
+                    text.contains('>') || text.ends_with('$') || text.ends_with('#')
+                });
+            // MutexGuard does not split-borrow fields; rebind so parser + term can be borrowed together.
+            let inner = &mut *g;
+            inner
+                .parser
+                .advance(&mut inner.term, b"\x1b[2J\x1b[3J\x1b[H");
+            g.selection = None;
+            let snap = self.commit_ui_snapshot(&mut g);
+            drop(g);
+            self.publish(snap);
+            at_prompt
+        };
         // Only cancel the line when the shell looks idle at a prompt. A running
         // foreground command must keep running; Clear buffer then only wipes the VTE.
         if at_prompt {
@@ -183,6 +222,8 @@ impl PaneHandle {
         }
         let mut g = self.inner.lock();
         g.advance(bytes, &self.id.0);
+        // Parse-only: extract happens on the next snapshot() so flood output
+        // does not rebuild the visible grid under this lock on every chunk.
         self.rev.store(g.revision, Ordering::Release);
     }
 
@@ -228,7 +269,9 @@ impl PaneHandle {
         g.cols = cols;
         g.rows = rows;
         g.selection = None;
-        g.bump();
+        let snap = self.commit_ui_snapshot(&mut g);
+        drop(g);
+        self.publish(snap);
         Ok(())
     }
 
@@ -238,41 +281,54 @@ impl PaneHandle {
     }
 
     pub fn scroll_lines(&self, delta: i32) {
-        let mut g = self.inner.lock();
-        g.term.scroll_display(Scroll::Delta(delta));
-        g.selection = None;
-        g.bump();
+        let snap = {
+            let mut g = self.inner.lock();
+            g.term.scroll_display(Scroll::Delta(delta));
+            g.selection = None;
+            self.commit_ui_snapshot(&mut g)
+        };
+        self.publish(snap);
     }
 
     pub fn scroll_page(&self, up: bool) {
-        let mut g = self.inner.lock();
-        g.term
-            .scroll_display(if up { Scroll::PageUp } else { Scroll::PageDown });
-        g.selection = None;
-        g.bump();
+        let snap = {
+            let mut g = self.inner.lock();
+            g.term
+                .scroll_display(if up { Scroll::PageUp } else { Scroll::PageDown });
+            g.selection = None;
+            self.commit_ui_snapshot(&mut g)
+        };
+        self.publish(snap);
     }
 
     pub fn scroll_to_bottom(&self) {
-        let mut g = self.inner.lock();
-        if g.term.grid().display_offset() == 0 {
-            return;
-        }
-        g.term.scroll_display(Scroll::Bottom);
-        g.bump();
+        let snap = {
+            let mut g = self.inner.lock();
+            if g.term.grid().display_offset() == 0 {
+                return;
+            }
+            g.term.scroll_display(Scroll::Bottom);
+            self.commit_ui_snapshot(&mut g)
+        };
+        self.publish(snap);
     }
 
     pub fn scroll_to_offset(&self, offset: usize) {
-        let mut g = self.inner.lock();
-        let current = g.term.grid().display_offset();
-        let history = g.term.history_size();
-        let target = offset.min(history);
-        if target == current {
-            return;
-        }
-        let delta = (target as i64 - current as i64).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-        g.term.scroll_display(Scroll::Delta(delta));
-        g.selection = None;
-        g.bump();
+        let snap = {
+            let mut g = self.inner.lock();
+            let current = g.term.grid().display_offset();
+            let history = g.term.history_size();
+            let target = offset.min(history);
+            if target == current {
+                return;
+            }
+            let delta =
+                (target as i64 - current as i64).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+            g.term.scroll_display(Scroll::Delta(delta));
+            g.selection = None;
+            self.commit_ui_snapshot(&mut g)
+        };
+        self.publish(snap);
     }
 
     pub fn bracketed_paste(&self) -> bool {
@@ -284,16 +340,23 @@ impl PaneHandle {
     }
 
     pub fn set_selection(&self, anchor: CellPos, focus: CellPos) {
-        let mut g = self.inner.lock();
-        g.selection = Some(TermSelection { anchor, focus });
-        g.bump();
+        let snap = {
+            let mut g = self.inner.lock();
+            g.selection = Some(TermSelection { anchor, focus });
+            self.commit_ui_snapshot(&mut g)
+        };
+        self.publish(snap);
     }
 
     pub fn clear_selection(&self) {
-        let mut g = self.inner.lock();
-        if g.selection.take().is_some() {
-            g.bump();
-        }
+        let snap = {
+            let mut g = self.inner.lock();
+            if g.selection.take().is_none() {
+                return;
+            }
+            self.commit_ui_snapshot(&mut g)
+        };
+        self.publish(snap);
     }
 
     pub fn selection(&self) -> Option<TermSelection> {
@@ -301,60 +364,76 @@ impl PaneHandle {
     }
 
     pub fn selected_text(&self) -> Option<String> {
-        let g = self.inner.lock();
+        let mut g = self.inner.lock();
         let sel = g.selection?;
-        let text = selected_text(&g.snapshot, sel);
+        let snap = g.ensure_snapshot();
+        let text = selected_text(&snap, sel);
         if text.is_empty() { None } else { Some(text) }
     }
 
     pub fn select_word(&self, row: usize, col: usize) {
-        let mut g = self.inner.lock();
-        let line = g
-            .snapshot
-            .lines
-            .get(row)
-            .map(|l| l.text.as_str())
-            .unwrap_or("");
-        let (start, end) = word_at(line, col);
-        g.selection = Some(TermSelection {
-            anchor: CellPos { row, col: start },
-            focus: CellPos { row, col: end },
-        });
-        g.bump();
+        let snap = {
+            let mut g = self.inner.lock();
+            let current = g.ensure_snapshot();
+            let line = current
+                .lines
+                .get(row)
+                .map(|l| l.text.as_str())
+                .unwrap_or("");
+            let (start, end) = word_at(line, col);
+            g.selection = Some(TermSelection {
+                anchor: CellPos { row, col: start },
+                focus: CellPos { row, col: end },
+            });
+            self.commit_ui_snapshot(&mut g)
+        };
+        self.publish(snap);
     }
 
     pub fn select_line(&self, row: usize) {
-        let mut g = self.inner.lock();
-        let line = g
-            .snapshot
-            .lines
-            .get(row)
-            .map(|l| l.text.as_str())
-            .unwrap_or("");
-        let (start, end) = line_bounds(line);
-        g.selection = Some(TermSelection {
-            anchor: CellPos { row, col: start },
-            focus: CellPos { row, col: end },
-        });
-        g.bump();
+        let snap = {
+            let mut g = self.inner.lock();
+            let current = g.ensure_snapshot();
+            let line = current
+                .lines
+                .get(row)
+                .map(|l| l.text.as_str())
+                .unwrap_or("");
+            let (start, end) = line_bounds(line);
+            g.selection = Some(TermSelection {
+                anchor: CellPos { row, col: start },
+                focus: CellPos { row, col: end },
+            });
+            self.commit_ui_snapshot(&mut g)
+        };
+        self.publish(snap);
     }
 
     pub fn select_all_visible(&self) {
-        let mut g = self.inner.lock();
-        let rows = g.snapshot.rows.saturating_sub(1);
-        let cols = g.snapshot.cols.saturating_sub(1);
-        g.selection = Some(TermSelection {
-            anchor: CellPos { row: 0, col: 0 },
-            focus: CellPos {
-                row: rows,
-                col: cols,
-            },
-        });
-        g.bump();
+        let snap = {
+            let mut g = self.inner.lock();
+            let current = g.ensure_snapshot();
+            let rows = current.rows.saturating_sub(1);
+            let cols = current.cols.saturating_sub(1);
+            g.selection = Some(TermSelection {
+                anchor: CellPos { row: 0, col: 0 },
+                focus: CellPos {
+                    row: rows,
+                    col: cols,
+                },
+            });
+            self.commit_ui_snapshot(&mut g)
+        };
+        self.publish(snap);
     }
 
     pub fn process_id(&self) -> Option<u32> {
         self.inner.lock().pid
+    }
+
+    #[cfg(test)]
+    pub fn extract_count(&self) -> u64 {
+        self.inner.lock().extracts
     }
 
     pub fn kill(&self) {
@@ -407,11 +486,30 @@ impl PaneInner {
         }
     }
 
-    fn bump(&mut self) {
+    fn mark_dirty(&mut self) {
         self.revision = self.revision.wrapping_add(1);
+        self.dirty = true;
+    }
+
+    fn ensure_snapshot(&mut self) -> Arc<VisibleSnapshot> {
+        if !self.dirty {
+            return Arc::clone(&self.snapshot);
+        }
         let mut snap = extract_visible_with_theme(&self.term, self.revision, self.theme);
         snap.selection = self.selection.and_then(view_selection);
-        self.snapshot = snap;
+        let snap = Arc::new(snap);
+        self.snapshot = Arc::clone(&snap);
+        self.dirty = false;
+        #[cfg(test)]
+        {
+            self.extracts = self.extracts.wrapping_add(1);
+        }
+        snap
+    }
+
+    fn bump(&mut self) -> Arc<VisibleSnapshot> {
+        self.mark_dirty();
+        self.ensure_snapshot()
     }
 
     fn advance(&mut self, bytes: &[u8], pane_id: &str) {
@@ -435,7 +533,7 @@ impl PaneInner {
         if self.term.grid().display_offset() != 0 {
             self.term.scroll_display(Scroll::Bottom);
         }
-        self.bump();
+        self.mark_dirty();
     }
 }
 
@@ -645,7 +743,7 @@ impl TermHub {
             ..TermConfig::default()
         };
         let term = Term::new(config, &geom, proxy);
-        let snapshot = extract_visible_with_theme(&term, 0, theme);
+        let snapshot = Arc::new(extract_visible_with_theme(&term, 0, theme));
         let inner = Arc::new(Mutex::new(PaneInner {
             term,
             parser: Processor::<StdSyncHandler>::new(),
@@ -654,7 +752,8 @@ impl TermHub {
             geom,
             theme,
             revision: 0,
-            snapshot,
+            snapshot: Arc::clone(&snapshot),
+            dirty: false,
             event_rx,
             alive: Arc::new(AtomicBool::new(true)),
             reader: None,
@@ -667,11 +766,14 @@ impl TermHub {
             selection: None,
             cols,
             rows,
+            #[cfg(test)]
+            extracts: 1,
         }));
         let arc = Arc::new(PaneHandle {
             id: PaneId::new(id.clone()),
             inner,
             rev: Arc::new(AtomicU64::new(0)),
+            published: Arc::new(RwLock::new(snapshot)),
         });
         self.panes.lock().insert(id, arc.clone());
         Ok(arc)
@@ -768,7 +870,7 @@ fn spawn_pane(
         ..TermConfig::default()
     };
     let term = Term::new(config, &geom, proxy);
-    let snapshot = extract_visible_with_theme(&term, 0, theme);
+    let snapshot = Arc::new(extract_visible_with_theme(&term, 0, theme));
 
     let alive = Arc::new(AtomicBool::new(true));
     let rev = Arc::new(AtomicU64::new(0));
@@ -780,7 +882,8 @@ fn spawn_pane(
         geom,
         theme,
         revision: 0,
-        snapshot,
+        snapshot: Arc::clone(&snapshot),
+        dirty: false,
         event_rx,
         alive: alive.clone(),
         reader: None,
@@ -793,6 +896,8 @@ fn spawn_pane(
         selection: None,
         cols,
         rows,
+        #[cfg(test)]
+        extracts: 1,
     }));
 
     let reader_inner = inner.clone();
@@ -841,7 +946,12 @@ fn spawn_pane(
     // Drop slave so the child owns the other end.
     drop(pair.slave);
 
-    Ok(PaneHandle { id, inner, rev })
+    Ok(PaneHandle {
+        id,
+        inner,
+        rev,
+        published: Arc::new(RwLock::new(snapshot)),
+    })
 }
 
 #[cfg(test)]
@@ -924,6 +1034,83 @@ mod tests {
         assert!(wait_for_text(&pane, "400", 150), "flood tail missing");
         pane.write(&[0x03]).expect("ctrl-c");
         hub.kill("flood");
+    }
+
+    #[test]
+    fn flood_feed_coalesces_extracts_until_snapshot() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("flood-extracts").expect("spawn");
+        thread::sleep(Duration::from_millis(200));
+        let _ = pane.snapshot();
+        let before = pane.extract_count();
+        const CHUNKS: u64 = 80;
+        for i in 0..CHUNKS {
+            pane.feed_output(format!("flood-line-{i}\r\n").as_bytes());
+        }
+        let after_feed = pane.extract_count();
+        assert_eq!(
+            after_feed,
+            before,
+            "feed_output must mark dirty instead of extracting; extracts rose by {}",
+            after_feed.saturating_sub(before)
+        );
+        let snap = pane.snapshot();
+        let after_snap = pane.extract_count();
+        let coalesced = after_snap.saturating_sub(before);
+        assert!(
+            coalesced >= 1 && coalesced <= 3,
+            "snapshot refresh should extract the coalesced flood a handful of times, not once per chunk; extracts={coalesced}"
+        );
+        let again = pane.snapshot();
+        assert_eq!(
+            again.revision, snap.revision,
+            "unchanged published snapshot should keep the same revision"
+        );
+        assert!(
+            pane.extract_count().saturating_sub(after_snap) <= 1,
+            "a follow-up snapshot must not rebuild the grid once per prior chunk"
+        );
+        assert!(
+            snap.lines.iter().any(|l| l.text.contains("flood-line-")),
+            "flooded grid missing from snapshot: {:?}",
+            snap.lines
+                .iter()
+                .map(|l| l.text.clone())
+                .collect::<Vec<_>>()
+        );
+        assert_ne!(pane.revision(), 0, "flood must advance the pane revision");
+        hub.kill("flood-extracts");
+    }
+
+    #[test]
+    fn flood_write_and_snapshot_stay_responsive() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("flood-latency").expect("spawn");
+        thread::sleep(Duration::from_millis(200));
+        let flooding = pane.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = stop.clone();
+        let flood = thread::spawn(move || {
+            let mut i = 0u64;
+            while !stop_flag.load(Ordering::Acquire) {
+                flooding.feed_output(format!("flood-latency-{i}\r\n").as_bytes());
+                i = i.wrapping_add(1);
+            }
+        });
+        thread::sleep(Duration::from_millis(20));
+        let started = std::time::Instant::now();
+        for _ in 0..40 {
+            pane.write(b"").expect("write during flood");
+            let _ = pane.snapshot();
+        }
+        let elapsed = started.elapsed();
+        stop.store(true, Ordering::Release);
+        let _ = flood.join();
+        hub.kill("flood-latency");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "write+snapshot during flood took {elapsed:?}"
+        );
     }
 
     #[test]

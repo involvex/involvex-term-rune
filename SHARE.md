@@ -1,10 +1,10 @@
 # Share draft
 
 ## Audience
-People who daily-drive a Windows terminal and want keyboard and screen-reader access to split panes.
+People who use both the Electron involvex-term and the Rune desktop and want the same portable settings on each machine.
 
 ## Announcement
-Involvex Term’s Rune desktop now labels each pane with its index, shell, and folder, and it can move focus with Ctrl+Alt+Left/Right. Shift+F10 or the Menu key opens the pane menu, and Ctrl+Alt+= / Ctrl+Alt+- resize the focused split because Tab still belongs to the shell. Repo: https://github.com/involvex/involvex-term-rune
+Involvex Term’s Rune desktop can now sign in to GitHub with the device-code flow and push or pull portable settings through a private gist. The gist file and `~/.involvex-term/sync.json` match the Electron app, so a sign-in on one client works on the other. Clipboard history stays on the machine; recent directories and commands sync only if you opt in. Repo: https://github.com/involvex/involvex-term-rune
 
 ## Free channels (pick one)
 - GitHub README / Discussions / release notes

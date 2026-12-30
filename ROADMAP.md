@@ -6,12 +6,13 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 ## Later
 
-1. Gist sync
-2. Snapshot/mutex decoupling if flood or echo trails Windows Terminal
-3. Share pane a11y polish: free announcement draft in SHARE.md
+1. Snapshot/mutex decoupling if flood or echo trails Windows Terminal
+2. Share pane a11y polish: free announcement draft in SHARE.md
+3. Share Gist sync: free announcement draft in SHARE.md
 
 ## Done
 
+- [x] Gist sync: GitHub Device Flow sign-in, private gist push/pull with overwrite confirm, token check, client-ID override, shell-memory opt-in, and startup pull — shared `~/.involvex-term/sync.json` and `involvex-term-settings.json` with Electron
 - [x] Pane a11y polish: human pane labels, Ctrl+Alt+Left/Right focus cycle, Shift+F10 / Menu pane menu, labeled divider and scrollbar; Tab stays with the shell so Ctrl+Alt+= / Ctrl+Alt+- grow and shrink the focused pane
 - [x] Installers: per-user Inno setup exe plus Win11 sparse Explorer MSIX (`scripts/build-installer.ps1`); classic HKCU verbs stay the fallback; unsigned unless `INVOLVEX_SIGN_PFX` is set
 - [x] Explorer context menu: Settings → Window toggle installs/removes the classic HKCU `InvolvexTerm` verbs (`nt -d "%V"`) shared with Electron; Win11 sparse MSIX ships with the installer

@@ -76,6 +76,11 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .hit()
                 .on_press(move |st: &mut State| {
                     st.settings_section = section_id;
+                    if section_id == SettingsSection::Sync {
+                        st.on_sync_tab_opened();
+                    } else {
+                        st.sync.tab_refreshed = false;
+                    }
                 }),
         );
     }
@@ -1454,26 +1459,219 @@ fn plugins_body(s: &State, k: &Kit) -> El {
 }
 
 fn sync_body(s: &State, k: &Kit) -> El {
-    col()
+    let status = &s.sync.status;
+    let who = status
+        .login
+        .clone()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "GitHub".into());
+    let mut status_line = if status.linked {
+        format!(
+            "Signed in as {who} · last sync {}",
+            session::format_sync_time(status.last_synced_at)
+        )
+    } else {
+        "Not linked".into()
+    };
+    if status.linked && status.gist_id.is_none() {
+        status_line.push_str(" · push to create gist");
+    }
+
+    let mut body = col()
         .key("settings-sync")
         .w_full()
         .gap(10.0)
         .child(section_title(k, "Gist sync"))
         .child(
-            text("Gist login and push/pull stay Later. The shell-memory preference persists.")
+            text("Syncs theme, hotkeys, snippets, and other portable prefs via a private gist.")
                 .font(FONT_HINT)
-                .color(k.c.text_muted),
+                .color(k.c.text_muted)
+                .key("sync-hint"),
         )
-        .child(toggle(
+        .child(
+            text("Window size, start directory, custom shell paths, and clipboard history stay local unless you opt in below.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted)
+                .key("sync-hint-local"),
+        )
+        .child(
+            text(status_line)
+                .font(FONT_HINT)
+                .color(k.c.text_muted)
+                .key("sync-status"),
+        );
+
+    if let Some(url) = status.gist_url.clone() {
+        body = body.child(
+            Button::new("Open gist")
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |_st: &mut State| {
+                    let _ = session::open_target(&url);
+                })
+                .build(k)
+                .key("sync-open-gist"),
+        );
+    }
+
+    if status.linked
+        && s.sync
+            .validation
+            .as_ref()
+            .is_some_and(|v| v.state == session::SyncTokenState::Invalid)
+    {
+        body = body.child(
+            text("Stored GitHub token was rejected — Unlink and Sign in again.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted)
+                .key("sync-token-invalid"),
+        );
+    }
+    if status.linked
+        && s.sync
+            .validation
+            .as_ref()
+            .is_some_and(|v| v.state == session::SyncTokenState::Unknown)
+    {
+        body = body.child(
+            text("Couldn't reach GitHub to check the token — Push will verify it anyway.")
+                .font(FONT_HINT)
+                .color(k.c.text_muted)
+                .key("sync-token-unknown"),
+        );
+    }
+
+    if !status.client_id_configured && !status.linked {
+        body = body.child(labeled_input(
             k,
-            "Include recent directories and commands in gist sync",
-            s.settings.sync.include_shell_memory,
-            |st| {
-                st.settings.sync.include_shell_memory = !st.settings.sync.include_shell_memory;
-            },
-            "sync-shell-memory",
-        ))
-        .child(section_title(k, "Backup & updates"))
+            "GitHub OAuth client ID (Device Flow)",
+            &s.sync.client_id_edit,
+            "Iv23…",
+            "sync-client-id",
+            |st| &mut st.sync.client_id_edit,
+        ));
+        if !s.sync.busy {
+            body = body.child(
+                Button::new("Save client ID")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|st: &mut State| st.save_sync_client_id())
+                    .build(k)
+                    .key("sync-client-id-save"),
+            );
+        }
+    }
+
+    if let (Some(code), Some(uri)) = (s.sync.pending_code.as_ref(), s.sync.pending_uri.as_ref()) {
+        let waiting = if s.sync.busy {
+            " — waiting for authorization…"
+        } else {
+            ""
+        };
+        body = body.child(
+            text(format!("Enter code {code} at {uri}{waiting}"))
+                .font(FONT_HINT)
+                .color(k.c.text_base)
+                .key("sync-device"),
+        );
+    }
+
+    if !s.sync.message.is_empty() {
+        body = body.child(
+            text(s.sync.message.clone())
+                .font(FONT_HINT)
+                .color(k.c.text_muted)
+                .key("sync-message"),
+        );
+    }
+
+    if let Some(remote_at) = s.sync.confirm_remote_at {
+        body = body.child(
+            text(format!(
+                "Remote updated: {}",
+                session::format_sync_time(Some(remote_at))
+            ))
+            .font(FONT_HINT)
+            .color(k.c.text_muted)
+            .key("sync-overwrite-detail"),
+        );
+        if !s.sync.busy {
+            body = body.child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        Button::new("Overwrite")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|st: &mut State| st.start_sync_push(true))
+                            .build(k)
+                            .key("sync-overwrite"),
+                    )
+                    .child(
+                        Button::new("Cancel")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|st: &mut State| st.dismiss_sync_overwrite())
+                            .build(k)
+                            .key("sync-overwrite-cancel"),
+                    ),
+            );
+        }
+    }
+
+    body = body.child(toggle(
+        k,
+        "Include recent directories and commands in gist sync (clipboard history never leaves this machine)",
+        s.settings.sync.include_shell_memory,
+        |st| {
+            st.settings.sync.include_shell_memory = !st.settings.sync.include_shell_memory;
+        },
+        "sync-shell-memory",
+    ));
+
+    let mut actions = row().gap(8.0);
+    if !status.linked {
+        if !s.sync.busy {
+            actions = actions.child(
+                Button::new("Sign in with GitHub…")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|st: &mut State| st.start_sync_login())
+                    .build(k)
+                    .key("sync-signin"),
+            );
+        }
+    } else if !s.sync.busy && s.sync.confirm_remote_at.is_none() {
+        actions = actions
+            .child(
+                Button::new("Push")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|st: &mut State| st.start_sync_push(false))
+                    .build(k)
+                    .key("sync-push"),
+            )
+            .child(
+                Button::new("Pull")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|st: &mut State| st.start_sync_pull())
+                    .build(k)
+                    .key("sync-pull"),
+            )
+            .child(
+                Button::new("Unlink")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|st: &mut State| st.start_sync_unlink())
+                    .build(k)
+                    .key("sync-unlink"),
+            );
+    }
+    if s.sync.pending_code.is_some() {
+        actions = actions.child(
+            Button::new("Cancel login")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| st.cancel_sync_login())
+                .build(k)
+                .key("sync-cancel-login"),
+        );
+    }
+    body = body.child(actions);
+
+    body.child(section_title(k, "Backup & updates"))
         .child(toggle(
             k,
             "Check for updates on startup (packaged installs)",
@@ -1534,6 +1732,7 @@ fn sync_body(s: &State, k: &Kit) -> El {
                                             st.settings_note = format!("Import failed: {e}");
                                         } else {
                                             st.reload_settings_from_disk();
+                                            let _ = session::bump_local_updated_at();
                                             st.settings_note = "Imported settings".into();
                                         }
                                     }

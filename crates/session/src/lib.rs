@@ -17,6 +17,7 @@ pub mod panes;
 pub mod process;
 pub mod protocol;
 pub mod settings;
+pub mod settings_sync;
 pub mod shell_memory;
 pub mod snippets;
 pub mod ssh_sessions;
@@ -74,6 +75,15 @@ pub use settings::{
     TerminalSettings, ThemeSettings, TraySettings, WindowSettings, config_dir, default_agent_tools,
     default_hotkeys, default_profiles, load_settings, migrate_settings, new_snippet_id,
     profile_for_cwd, save_settings, session_path, settings_path,
+};
+pub use settings_sync::{
+    DeviceCodePending, GIST_FILENAME, GithubApiError, PortableSettings, PortableShellMemory,
+    PullOutcome, PushOutcome, SyncState, SyncStatus, SyncTokenState, SyncValidation,
+    bump_local_updated_at, extract_portable, finish_device_login, format_sync_time,
+    get_sync_status, github_error_message, has_explicit_client_id, import_shell_memory_portable,
+    load_sync_state, merge_portable, poll_access_token, pull_on_startup, pull_portable,
+    push_portable, request_device_code, resolve_client_id, save_sync_state, set_sync_client_id,
+    start_device_login, sync_path, unlink_sync, validate_sync_token, validate_token,
 };
 pub use shell_memory::{
     PALETTE_RECENT_CMDS, PALETTE_RECENT_DIRS, RECENT_COMMANDS_CAP, RECENT_DIRS_CAP,

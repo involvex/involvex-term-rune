@@ -3,6 +3,7 @@
 mod hotkeys;
 mod shell;
 pub mod ssh_ui;
+pub mod sync_ui;
 mod ui;
 mod view;
 
@@ -538,6 +539,7 @@ pub struct State {
     pub shell_memory: session::ShellMemoryState,
     pub clipboard_ring: Vec<String>,
     pub ssh: ssh_ui::SshUiState,
+    pub sync: sync_ui::SyncUiState,
     bootstrapped: bool,
     status_tick: f64,
     pub pane_revision: u64,
@@ -687,6 +689,7 @@ impl Default for State {
             shell_memory: session::load_shell_memory(&session::shell_memory_path()),
             clipboard_ring,
             ssh: ssh_ui::SshUiState::load(),
+            sync: sync_ui::SyncUiState::load(),
             bootstrapped: false,
             status_tick: -1.0,
             pane_revision: 0,
@@ -779,6 +782,8 @@ impl State {
         }
         self.apply_pane_sizes();
         self.request_status_refresh(true);
+        #[cfg(not(test))]
+        self.start_startup_pull();
     }
 
     pub fn apply_hub_profiles(&self) {
@@ -947,6 +952,9 @@ impl State {
     pub fn open_settings(&mut self) {
         self.sync_settings_edits();
         self.settings_open = true;
+        if self.settings_section == SettingsSection::Sync {
+            self.on_sync_tab_opened();
+        }
     }
 
     pub fn open_snippet_editor(&mut self) {
@@ -1978,6 +1986,7 @@ impl State {
 
     pub fn persist_settings(&self) {
         let _ = save_settings(&settings_path(), &self.settings, &self.settings_raw);
+        let _ = session::bump_local_updated_at();
     }
 
     pub fn request_status_refresh(&mut self, force: bool) {
@@ -2103,6 +2112,12 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     if s.ssh.has_active_work() {
+        tx.wake_after(Duration::from_millis(50));
+    }
+    if s.poll_sync() {
+        changed = true;
+    }
+    if s.sync.has_active_work() {
         tx.wake_after(Duration::from_millis(50));
     }
     if instance_listening() {
@@ -2420,6 +2435,28 @@ mod tests {
                 .iter()
                 .any(|c| c.id == "cmd:snippets")
         );
+    }
+
+    #[test]
+    fn sync_settings_section_shows_gist_controls() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        state.settings_section = SettingsSection::Sync;
+        state.open_settings();
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("settings-sync").is_some());
+        assert!(rt.find("sync-status").is_some());
+        assert!(rt.find("sync-shell-memory").is_some());
+        if !rt.state.sync.status.linked {
+            assert!(rt.find("sync-signin").is_some());
+        } else {
+            assert!(rt.find("sync-push").is_some());
+            assert!(rt.find("sync-pull").is_some());
+            assert!(rt.find("sync-unlink").is_some());
+        }
     }
 
     #[test]

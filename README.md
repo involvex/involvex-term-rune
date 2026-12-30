@@ -22,8 +22,9 @@ Desktop-first MVP:
 - Explorer context menu (Windows): Settings → Window installs the classic `Open in involvex-term` verbs for folders, folder backgrounds, and drives
 - Windows installer: per-user `involvex-term-Windows-<version>-Setup.exe` plus a sparse MSIX so Win11 shows Open in involvex-term on the top-level Explorer menu
 - Panic/crash logs in `~/.involvex-term/logs/`
+- Gist sync: Settings → Sync signs in with GitHub Device Flow and pushes/pulls portable prefs through a private gist shared with the Electron app
 
-Not yet: Store full-package MSIX, Node plugins, Gist sync, updater.
+Not yet: Store full-package MSIX, Node plugins, updater.
 
 Fresh installs default to green-on-black (`#06D700` / `#000000`) and start directory `D:\repos`. An existing `~/.involvex-term/settings.json` is left unchanged.
 

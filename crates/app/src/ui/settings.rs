@@ -1294,7 +1294,7 @@ fn explorer_section(s: &State, k: &Kit) -> Vec<El> {
             .font(FONT_HINT)
             .color(k.c.text_muted)
             .key("explorer-register-status"),
-        text("Classic menu under Show more options. The Windows 11 top-level entry stays with the later installer.")
+        text("Classic menu under Show more options. Installed builds also get the Windows 11 top-level entry from the sparse package; the portable exe uses this classic menu.")
             .font(FONT_HINT)
             .color(k.c.text_muted)
             .key("explorer-register-hint"),

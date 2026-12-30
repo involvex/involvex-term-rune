@@ -20,9 +20,10 @@ Desktop-first MVP:
 - Tray icon: close or minimize can hide the window while shells stay alive; Quit from the tray menu
 - Quake dropdown: global hotkey (default `Alt+\``) summons a top-docked window; `Ctrl+\`` toggles visibility while focused
 - Explorer context menu (Windows): Settings → Window installs the classic `Open in involvex-term` verbs for folders, folder backgrounds, and drives
+- Windows installer: per-user `involvex-term-Windows-<version>-Setup.exe` plus a sparse MSIX so Win11 shows Open in involvex-term on the top-level Explorer menu
 - Panic/crash logs in `~/.involvex-term/logs/`
 
-Not yet: Store/MSIX, setup installer, Node plugins, Gist sync, updater.
+Not yet: Store full-package MSIX, Node plugins, Gist sync, updater.
 
 Fresh installs default to green-on-black (`#06D700` / `#000000`) and start directory `D:\repos`. An existing `~/.involvex-term/settings.json` is left unchanged.
 
@@ -46,9 +47,10 @@ cargo build --workspace --locked
 cargo clippy --workspace --locked -- -D warnings
 cargo test -p term -p session -p app --locked
 pwsh -File scripts/release.ps1 -DryRun
+pwsh -File scripts/build-installer.ps1
 ```
 
-A `v*` tag builds `involvex-term` and publishes Windows/Linux binaries on the GitHub Release.
+A `v*` tag builds `involvex-term` and publishes Windows/Linux binaries plus the Windows setup exe and sparse Explorer MSIX on the GitHub Release. Unsigned sparse packages need Developer Mode (or a trusted cert) for the Win11 top-level menu; classic HKCU verbs still work. Set `INVOLVEX_SIGN_PFX` (and `INVOLVEX_SIGN_PASSWORD` if needed) to sign.
 
 ## Layout
 

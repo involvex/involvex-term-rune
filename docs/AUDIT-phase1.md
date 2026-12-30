@@ -10,7 +10,7 @@ Harte Regel bleibt: Ctrl+L, Ctrl+G, Ctrl+P und Tab gehören der Shell. Chrome ö
 
 Das 8-Punkte-Feel-Gate ist auf dieser Windows-GUI gegen Windows Terminal gelaufen. Key→Glyph und ein 2000-Zeilen-Flood waren nach Augenmaß vergleichbar. Bestätigte Fehler sind behoben: neue Tabs/Splits bekamen keinen Shell, weil ein kaputter `pwsh`-Alias als verfügbar galt; Clear buffer ließ den Prompt weg oder führte die aktuelle Zeile aus; der Footer fror CPU/MEM ein; die Scrollbar war nicht ziehbar; der unfokussierte Block-Cursor fehlte; das Startfenster ragte über die Arbeitsfläche; das Pane-Menü schnitt in kurzen Bereichen ab.
 
-Rest: Clear buffer lässt die abgebrochene Zeile plus `^C` stehen und setzt den Prompt darunter. Key→Glyph ist nicht instrumentiert, nur gegen Windows Terminal beobachtet. Snapshot bleibt ein Full-Grid-Clone unter dem Pane-Mutex; Flood lag auf dieser Maschine nicht hinter Windows Terminal, deshalb keine Entkopplung.
+Rest: Clear buffer lässt die abgebrochene Zeile plus `^C` stehen und setzt den Prompt darunter. Key→Glyph ist nicht instrumentiert, nur gegen Windows Terminal beobachtet. Snapshot/Mutex-Entkopplung landete später: PTY/SSH-Ausgabe markiert das Grid dirty, und `snapshot()` published ein `Arc` statt den sichtbaren Grid unter dem Pane-Mutex bei jedem Chunk neu zu extrahieren.
 
 ## Checkliste Phase 1
 
@@ -38,7 +38,7 @@ Schon da:
 
 Gemessen:
 - `1..2000` und `1..4000` blieben lesbar; Ctrl+C stoppte einen langen Flood.
-- Windows Terminal war nach Augenmaß nicht klar schneller. Mutex/Snapshot deshalb nicht umgebaut.
+- Windows Terminal war nach Augenmaß nicht klar schneller. Mutex/Snapshot deshalb damals nicht umgebaut; die Entkopplung folgte später als `Arc`-Publish plus Dirty-Coalesce.
 
 ### Scrollback
 

@@ -34,7 +34,7 @@ Harte Regel: Ctrl+L, Ctrl+G, Ctrl+P und Tab gehören der Shell (PSReadLine).
 
 SSH/SFTP-Client ist verdrahtet: Connect-Dialog mit gespeicherten Sessions (`ssh-sessions.json`), russh-Terminalpanes, Zwei-Spalten-SFTP-Explorer mit Transfer-Queue, `ssh://`/`sftp://`-URLs mit Bestätigungsdialog und In-App-Registrierung der URL-Schemes (Settings → SSH; HKCU unter Windows, XDG-Desktopdatei unter Linux). Per-User-Inno-Setup und Win11-Sparse-MSIX (`scripts/build-installer.ps1`) sind verdrahtet; URL-Schemes registriert der Installer nicht.
 
-Settings-Schema und die acht Original-Tabs sind verdrahtet (Live-Apply, Profile, Hotkeys, Agent-Env). Single-instance argv (`sp` / `nt`) ist verdrahtet. Clipboard-History (`Ctrl+Shift+V`) und Rechtsklick/Ctrl+Klick für URLs und Pfade sind verdrahtet. Tray und Quake sind verdrahtet. Explorer-Kontextmenü (klassisches HKCU-Verb plus Win11-Sparse-Package über den Installer) ist verdrahtet. Gist, Plugin-Loader und Updater bleiben Later.
+Settings-Schema und die acht Original-Tabs sind verdrahtet (Live-Apply, Profile, Hotkeys, Agent-Env). Single-instance argv (`sp` / `nt`) ist verdrahtet. Clipboard-History (`Ctrl+Shift+V`) und Rechtsklick/Ctrl+Klick für URLs und Pfade sind verdrahtet. Tray und Quake sind verdrahtet. Explorer-Kontextmenü (klassisches HKCU-Verb plus Win11-Sparse-Package über den Installer) ist verdrahtet. Pane-A11y (lesbare Labels, Ctrl+Alt+Links/Rechts Fokuswechsel, Shift+F10-Menü) ist verdrahtet. Gist, Plugin-Loader und Updater bleiben Later.
 
 Phasen 2–7 (Shell-Integration, Panes/Workspaces, Agent-Awareness, Windows-Integration, Release) erst nach Phase 0/1.
 

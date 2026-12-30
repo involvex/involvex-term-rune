@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Features
+- feat: pane a11y polish — labels, keyboard focus cycle, and pane menu
 - feat: Explorer context menu install toggle (HKCU Directory / Background / Drive)
 - feat: native russh SSH/SFTP client with connect dialog, explorer, and URL schemes
 - feat: hide to tray, quake dropdown, and toggle-app without dropping PTYs

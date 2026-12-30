@@ -5,7 +5,7 @@ use rune::{
     text,
 };
 use rune_kit::Kit;
-use session::{PaneNode, SplitDir, layout_panes, update_split_ratio};
+use session::{PaneNode, SplitDir, collect_leaves, layout_panes, update_split_ratio};
 use term::{CellPos, Rgb8, ThemeColors, ViewSelection};
 
 use crate::State;
@@ -99,6 +99,7 @@ fn render_node(k: &Kit, s: &State, node: &PaneNode, find_hits: &[crate::ui::find
             let vertical = matches!(dir, SplitDir::Vertical);
             let divider = {
                 let split_id = split_id.clone();
+                let split_id_key = split_id.clone();
                 let handle = if vertical {
                     el().w(5.0)
                         .h_full()
@@ -110,11 +111,33 @@ fn render_node(k: &Kit, s: &State, node: &PaneNode, find_hits: &[crate::ui::find
                         .fill(k.c.border_muted)
                         .cursor(Cursor::ResizeNs)
                 };
-                handle.key(format!("split-{id}-div")).hit().on_drag(
-                    move |st: &mut State, drag: &mut Drag, _tx: &mut Tx| {
-                        split_drag(st, &split_id, vertical, drag);
-                    },
-                )
+                let divider_label = if vertical {
+                    "Vertical split divider"
+                } else {
+                    "Horizontal split divider"
+                };
+                handle
+                    .key(format!("split-{id}-div"))
+                    .role("separator")
+                    .orientation(if vertical {
+                        rune::Orientation::Vertical
+                    } else {
+                        rune::Orientation::Horizontal
+                    })
+                    .range_value(f64::from(grow_first), 0.1, 0.9)
+                    .range_step(0.02)
+                    .focusable(true)
+                    .label(divider_label)
+                    .hit()
+                    .on_drag({
+                        let split_id = split_id.clone();
+                        move |st: &mut State, drag: &mut Drag, _tx: &mut Tx| {
+                            split_drag(st, &split_id, vertical, drag);
+                        }
+                    })
+                    .on_key(move |st: &mut State, ev: &KeyEvent, _tx: &mut Tx| {
+                        nudge_split_from_key(st, &split_id_key, vertical, ev)
+                    })
             };
             let body = match dir {
                 SplitDir::Vertical => row()
@@ -235,6 +258,7 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
     } else {
         k.c.border_muted.alpha(0.0)
     };
+    let border_w = if focused { 2.0 } else { 1.0 };
 
     let pid = pane_id.to_string();
     let pid_focus = pane_id.to_string();
@@ -243,11 +267,8 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
     let pid_drag = pane_id.to_string();
     let pid_paste = pane_id.to_string();
     let pid_menu = pane_id.to_string();
-    let label = if focused {
-        format!("Terminal pane {pane_id} (focused)")
-    } else {
-        format!("Terminal pane {pane_id}")
-    };
+    let pid_menu_key = pane_id.to_string();
+    let label = pane_a11y_label(s, pane_id, focused);
 
     let mut grid = col()
         .key(format!("pane-{pane_id}"))
@@ -255,9 +276,11 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
         .h_full()
         .min_h(0.0)
         .fill(bg)
-        .border(1.0, border)
+        .border(border_w, border)
+        .role("textbox")
         .focusable(true)
         .label(label)
+        .has_popup(rune::HasPopup::Menu)
         .hit()
         .cursor(Cursor::Text)
         .clip_y()
@@ -282,6 +305,10 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
         })
         .on_key(move |st: &mut State, ev: &KeyEvent, tx: &mut Tx| {
             st.focus_pane(pid.clone());
+            if is_pane_menu_key(ev) {
+                open_pane_menu(st, &pid_menu_key);
+                return true;
+            }
             handle_term_key(st, &pid, ev, tx)
         })
         .on_paste(move |st: &mut State, text: &str, _tx: &mut Tx| {
@@ -410,6 +437,15 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
                     .absolute((snap.cols as f32 * cell_w - 8.0).max(0.0), 0.0)
                     .w(8.0)
                     .h(track_h)
+                    .role("scrollbar")
+                    .orientation(rune::Orientation::Vertical)
+                    .range_value(
+                        snap.history_size.saturating_sub(snap.display_offset) as f64,
+                        0.0,
+                        snap.history_size as f64,
+                    )
+                    .focusable(true)
+                    .label("Pane scrollback")
                     .hit()
                     .on_drag(move |st: &mut State, drag: &mut Drag, _tx: &mut Tx| {
                         let Some(handle) = st.hub.get(&pid_scroll) else {
@@ -475,7 +511,9 @@ fn context_menu(
         .absolute(x, y)
         .w(176.0)
         .fill(k.c.layer_02)
-        .border(1.0, k.c.border_muted);
+        .border(1.0, k.c.border_muted)
+        .role("menu")
+        .label("Pane menu");
     if let Some(hit) = hit {
         let open_text = hit.text.clone();
         let copy_text_hit = hit.text.clone();
@@ -559,8 +597,157 @@ fn menu_item(k: &Kit, label: &str, action: impl Fn(&mut State, &mut Tx) + 'stati
         .w_full()
         .px(10.0)
         .py(6.0)
+        .role("menuitem")
+        .focusable(true)
+        .label(label.to_string())
         .hit()
         .on_press(action)
+}
+
+pub(crate) fn pane_a11y_label(s: &State, pane_id: &str, focused: bool) -> String {
+    let Some(tab) = s.tabs.get(s.active_tab) else {
+        return fallback_pane_label(pane_id, focused);
+    };
+    let leaves = collect_leaves(&tab.root);
+    let total = leaves.len();
+    let Some(index) = leaves.iter().position(|node| match node {
+        PaneNode::Leaf { pane_id: id, .. } => id == pane_id,
+        PaneNode::Split { .. } => false,
+    }) else {
+        return fallback_pane_label(pane_id, focused);
+    };
+    let leaf = leaves[index];
+    let mut parts = vec![format!("Pane {} of {total}", index + 1)];
+    if let Some(shell) = pane_shell_identity(s, leaf) {
+        parts.push(shell);
+    }
+    if let Some(cwd) = pane_cwd_name(s, leaf) {
+        parts.push(cwd);
+    }
+    if focused {
+        parts.push("focused".into());
+    }
+    parts.join(", ")
+}
+
+fn fallback_pane_label(pane_id: &str, focused: bool) -> String {
+    if focused {
+        format!("Terminal pane {pane_id} (focused)")
+    } else {
+        format!("Terminal pane {pane_id}")
+    }
+}
+
+fn pane_shell_identity(s: &State, leaf: &PaneNode) -> Option<String> {
+    let PaneNode::Leaf {
+        profile_id,
+        ssh_session_id,
+        ..
+    } = leaf
+    else {
+        return None;
+    };
+    if let Some(id) = ssh_session_id.as_deref() {
+        if let Some(sess) = s.ssh.sessions.iter().find(|sess| sess.id == id) {
+            let title = sess.title();
+            if !title.trim().is_empty() {
+                return Some(title);
+            }
+        }
+        return Some("SSH".into());
+    }
+    profile_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            let default = s.settings.terminal.default_profile_id.trim();
+            if default.is_empty() {
+                None
+            } else {
+                Some(default.to_string())
+            }
+        })
+}
+
+fn pane_cwd_name(s: &State, leaf: &PaneNode) -> Option<String> {
+    let PaneNode::Leaf { pane_id, cwd, .. } = leaf else {
+        return None;
+    };
+    let path = s
+        .hub
+        .get(pane_id)
+        .map(|handle| handle.cwd())
+        .or_else(|| cwd.as_ref().map(std::path::PathBuf::from))?;
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
+fn is_pane_menu_key(ev: &KeyEvent) -> bool {
+    matches!(ev.key, Key::ContextMenu)
+        || (matches!(ev.key, Key::Function(10))
+            && ev.mods.shift
+            && !ev.mods.cmd
+            && !ev.mods.ctrl
+            && !ev.mods.alt)
+}
+
+fn open_pane_menu(st: &mut State, pane_id: &str) {
+    st.focus_pane(pane_id.to_string());
+    let (cell_w, cell_h) = cell_size(st);
+    let (x, y) = st
+        .hub
+        .get(pane_id)
+        .and_then(|handle| handle.snapshot().cursor)
+        .map(|(cy, cx)| (cx as f32 * cell_w, cy as f32 * cell_h))
+        .unwrap_or((0.0, 0.0));
+    let (pane_w, pane_h) = st
+        .pane_pixels
+        .get(pane_id)
+        .copied()
+        .unwrap_or((320.0, 240.0));
+    let menu_w = 176.0;
+    let mut extra = 0;
+    if !st.clipboard_ring.is_empty() {
+        extra += 1;
+    }
+    if st.hub.get(pane_id).is_some_and(|h| h.is_ssh()) {
+        extra += 1;
+    }
+    let menu_h = 232.0 + extra as f32 * 30.0;
+    st.term_menu = Some(crate::TermMenu {
+        pane_id: pane_id.to_string(),
+        x: x.min((pane_w - menu_w).max(0.0)),
+        y: y.min((pane_h - menu_h).max(0.0)),
+        hit: None,
+    });
+}
+
+fn nudge_split_from_key(st: &mut State, split_id: &str, vertical: bool, ev: &KeyEvent) -> bool {
+    let delta = match ev.key {
+        Key::Left if vertical => -0.02,
+        Key::Right if vertical => 0.02,
+        Key::Up if !vertical => -0.02,
+        Key::Down if !vertical => 0.02,
+        _ => return false,
+    };
+    nudge_split(st, split_id, delta);
+    true
+}
+
+fn nudge_split(st: &mut State, split_id: &str, delta: f64) {
+    let Some(ratio) = current_ratio(st, split_id) else {
+        return;
+    };
+    let next = (ratio + delta).clamp(0.1, 0.9);
+    if let Some(tab) = st.tabs.get_mut(st.active_tab) {
+        tab.root = update_split_ratio(tab.root.clone(), split_id, next);
+    }
+    st.persist_session();
 }
 
 fn copy_text(st: &mut State, tx: &mut Tx, text: String) {
@@ -1141,5 +1328,87 @@ mod tests {
         let font = term_font(&state);
         let (umlaut_w, _) = rune::text::measure("äöüÄÖÜß", &[], font, None);
         assert!(umlaut_w > 0.0, "umlauts should shape");
+    }
+
+    #[test]
+    fn pane_label_uses_index_profile_cwd_and_focus() {
+        let mut state = State::default();
+        isolate_label_pane(&mut state, "label-a");
+        let pane = state.focused_pane_id().expect("pane");
+        if let Some(tab) = state.tabs.get_mut(0)
+            && let PaneNode::Leaf {
+                profile_id, cwd, ..
+            } = &mut tab.root
+        {
+            *profile_id = Some("pwsh".into());
+            *cwd = Some(r"C:\repos\involvex-term-rune".into());
+        }
+        let label = pane_a11y_label(&state, &pane, true);
+        assert!(label.starts_with("Pane 1 of 1"), "{label}");
+        assert!(label.contains("pwsh"), "{label}");
+        assert!(label.contains("involvex-term-rune"), "{label}");
+        assert!(label.ends_with("focused"), "{label}");
+        let unfocused = pane_a11y_label(&state, &pane, false);
+        assert!(!unfocused.contains("focused"), "{unfocused}");
+    }
+
+    #[test]
+    fn pane_label_names_an_ssh_session() {
+        let mut state = State::default();
+        isolate_label_pane(&mut state, "label-ssh");
+        let pane = state.focused_pane_id().expect("pane");
+        state.ssh.sessions.push(session::SshSession {
+            id: "box".into(),
+            name: "build-box".into(),
+            host: "example.test".into(),
+            port: 22,
+            user: "dev".into(),
+            auth_kind: "agent".into(),
+            key_path: None,
+            remote_dir: None,
+            folder: None,
+            color: None,
+        });
+        if let Some(tab) = state.tabs.get_mut(0)
+            && let PaneNode::Leaf { ssh_session_id, .. } = &mut tab.root
+        {
+            *ssh_session_id = Some("box".into());
+        }
+        let label = pane_a11y_label(&state, &pane, false);
+        assert!(label.contains("build-box"), "{label}");
+    }
+
+    #[test]
+    fn pane_label_falls_back_when_the_leaf_is_missing() {
+        let state = State::default();
+        assert_eq!(
+            pane_a11y_label(&state, "missing-pane", true),
+            "Terminal pane missing-pane (focused)"
+        );
+    }
+
+    #[test]
+    fn menu_and_shift_f10_open_the_pane_menu() {
+        assert!(is_pane_menu_key(&ev(Key::ContextMenu, Mods::NONE)));
+        assert!(is_pane_menu_key(&ev(
+            Key::Function(10),
+            Mods {
+                shift: true,
+                ..Mods::NONE
+            }
+        )));
+        assert!(!is_pane_menu_key(&ev(Key::Function(10), Mods::NONE)));
+    }
+
+    fn isolate_label_pane(state: &mut State, pane_id: &str) {
+        state.tabs = vec![session::TabState {
+            title: "pwsh".into(),
+            custom_title: None,
+            pinned: None,
+            color: None,
+            root: PaneNode::leaf(pane_id),
+        }];
+        state.active_tab = 0;
+        state.focused_pane = Some(pane_id.to_string());
     }
 }

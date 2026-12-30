@@ -29,6 +29,10 @@ pub const HOTKEY_ACTIONS: &[(&str, &str)] = &[
     ("toggle-app", "Toggle app visibility"),
     ("ssh-connect", "SSH connect"),
     ("sftp-explorer", "SFTP explorer"),
+    ("focus-next-pane", "Focus next pane"),
+    ("focus-prev-pane", "Focus previous pane"),
+    ("resize-split-grow", "Grow focused pane"),
+    ("resize-split-shrink", "Shrink focused pane"),
 ];
 
 pub fn electron_to_accel(spec: &str) -> String {
@@ -217,6 +221,10 @@ pub fn dispatch(s: &mut State, ev: &KeyEvent) -> bool {
         "toggle-app" => crate::shell::request(crate::shell::ShellRequest::ToggleApp),
         "ssh-connect" => s.open_connect_dialog(),
         "sftp-explorer" => s.open_explorer(),
+        "focus-next-pane" => s.focus_next_pane(),
+        "focus-prev-pane" => s.focus_prev_pane(),
+        "resize-split-grow" => s.resize_focused_split(1),
+        "resize-split-shrink" => s.resize_focused_split(-1),
         // Persist-only actions: consume the chord so it does not reach the shell.
         "mark-prompt" | "prev-mark" | "next-mark" | "check-updates" => {}
         _ => return false,
@@ -316,5 +324,50 @@ mod tests {
             ..Mods::NONE
         };
         assert!(dispatch(&mut state, &ev(Key::Command('`'), ctrl)));
+    }
+
+    #[test]
+    fn pane_focus_chords_match_and_ctrl_arrows_stay_with_the_shell() {
+        let mut state = crate::State {
+            bootstrapped: true,
+            ..crate::State::default()
+        };
+        state.settings.hotkeys = session::default_hotkeys();
+        let ctrl_alt = Mods {
+            cmd: true,
+            ctrl: true,
+            alt: true,
+            ..Mods::NONE
+        };
+        let ctrl = Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::NONE
+        };
+        assert!(hotkey_matches(&ev(Key::Right, ctrl_alt), "Ctrl+Alt+Right"));
+        assert!(hotkey_matches(&ev(Key::Left, ctrl_alt), "Ctrl+Alt+Left"));
+        assert!(chrome_owns(&state, &ev(Key::Right, ctrl_alt)));
+        assert!(chrome_owns(&state, &ev(Key::Left, ctrl_alt)));
+        assert!(!chrome_owns(&state, &ev(Key::Right, ctrl)));
+        assert!(!chrome_owns(&state, &ev(Key::Left, ctrl)));
+        assert!(!shell_reserved(&ev(Key::Right, ctrl)));
+        assert!(hotkey_matches(
+            &ev(Key::Command('='), ctrl_alt),
+            "Ctrl+Alt+="
+        ));
+        assert!(hotkey_matches(
+            &ev(Key::Command('-'), ctrl_alt),
+            "Ctrl+Alt+-"
+        ));
+        assert!(chrome_owns(&state, &ev(Key::Command('='), ctrl_alt)));
+        assert!(chrome_owns(&state, &ev(Key::Command('-'), ctrl_alt)));
+        assert_eq!(
+            matched_action(&state, &ev(Key::Command('='), ctrl)).as_deref(),
+            Some("zoom-in")
+        );
+        assert_eq!(
+            matched_action(&state, &ev(Key::Command('-'), ctrl)).as_deref(),
+            Some("zoom-out")
+        );
     }
 }

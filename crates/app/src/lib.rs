@@ -14,9 +14,10 @@ use rune::{App, AppSpec, Latest, Shortcut, TextEdit, Tx, Waker};
 use rune_kit::{Hsv, NumberFieldState, SelectState, ShortcutRecorderState};
 use session::{
     AppSettings, CliCommand, CommandSnippet, PaneNode, Place, SessionState, SplitDir,
-    SplitDirection, TabState, can_add_pane, drain_instance_argv, first_leaf_id, instance_listening,
-    load_session, load_settings, new_pane_id, new_snippet_id, parse_cli_args, remove_leaf,
-    save_session, save_settings, session_path, set_instance_waker, settings_path, split_leaf,
+    SplitDirection, TabState, can_add_pane, collect_leaves, drain_instance_argv, first_leaf_id,
+    instance_listening, load_session, load_settings, new_pane_id, new_snippet_id, parse_cli_args,
+    remove_leaf, save_session, save_settings, session_path, set_instance_waker, settings_path,
+    split_leaf,
 };
 use term::ProfileKind;
 
@@ -880,6 +881,67 @@ impl State {
                 self.request_status_refresh(false);
             }
         }
+    }
+
+    pub fn focus_next_pane(&mut self) {
+        self.cycle_pane_focus(1);
+    }
+
+    pub fn focus_prev_pane(&mut self) {
+        self.cycle_pane_focus(-1);
+    }
+
+    fn cycle_pane_focus(&mut self, dir: i32) {
+        let Some(tab) = self.tabs.get(self.active_tab) else {
+            return;
+        };
+        let leaves: Vec<String> = collect_leaves(&tab.root)
+            .into_iter()
+            .filter_map(|node| match node {
+                PaneNode::Leaf { pane_id, .. } => Some(pane_id.clone()),
+                PaneNode::Split { .. } => None,
+            })
+            .collect();
+        if leaves.len() <= 1 {
+            return;
+        }
+        let current = self.focused_pane_id();
+        let idx = current
+            .as_ref()
+            .and_then(|id| leaves.iter().position(|pane| pane == id))
+            .unwrap_or(0);
+        let next = if dir >= 0 {
+            (idx + 1) % leaves.len()
+        } else {
+            (idx + leaves.len() - 1) % leaves.len()
+        };
+        self.term_menu = None;
+        self.focus_pane(leaves[next].clone());
+        self.pane_focus_pending = true;
+    }
+
+    /// Grow (`dir > 0`) or shrink the focused pane against its parent split.
+    /// Tab stays with the shell, so the divider itself is not in the Tab order.
+    pub fn resize_focused_split(&mut self, dir: i32) {
+        let Some(pane_id) = self.focused_pane_id() else {
+            return;
+        };
+        let Some(tab) = self.tabs.get(self.active_tab) else {
+            return;
+        };
+        let Some((split_id, in_first, ratio)) = parent_split(&tab.root, &pane_id) else {
+            return;
+        };
+        let delta = if in_first { 0.02 } else { -0.02 };
+        let next = if dir >= 0 {
+            ratio + delta
+        } else {
+            ratio - delta
+        };
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            tab.root = session::update_split_ratio(tab.root.clone(), &split_id, next);
+        }
+        self.persist_session();
     }
 
     pub fn open_settings(&mut self) {
@@ -2138,6 +2200,36 @@ pub fn run_desktop() {
         .run();
 }
 
+fn parent_split(node: &PaneNode, pane_id: &str) -> Option<(String, bool, f64)> {
+    match node {
+        PaneNode::Leaf { .. } => None,
+        PaneNode::Split {
+            id,
+            ratio,
+            first,
+            second,
+            ..
+        } => {
+            if leaf_contains(first, pane_id) {
+                parent_split(first, pane_id).or_else(|| Some((id.clone(), true, *ratio)))
+            } else if leaf_contains(second, pane_id) {
+                parent_split(second, pane_id).or_else(|| Some((id.clone(), false, *ratio)))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn leaf_contains(node: &PaneNode, pane_id: &str) -> bool {
+    match node {
+        PaneNode::Leaf { pane_id: id, .. } => id == pane_id,
+        PaneNode::Split { first, second, .. } => {
+            leaf_contains(first, pane_id) || leaf_contains(second, pane_id)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2608,5 +2700,123 @@ mod tests {
         } else {
             let _ = std::fs::remove_file(&path);
         }
+    }
+
+    #[test]
+    fn pane_focus_cycles_with_wrap_and_stays_on_the_active_tab() {
+        let mut state = State {
+            bootstrapped: true,
+            spawn_cli_panes: false,
+            ..State::default()
+        };
+        isolate_one_pane(&mut state, "cycle-a");
+        let first = state.focused_pane_id().expect("pane");
+        state.focus_next_pane();
+        assert_eq!(state.focused_pane_id().as_deref(), Some(first.as_str()));
+
+        state.split_focused(SplitDir::Vertical);
+        let second = state.focused_pane_id().expect("split pane");
+        assert_ne!(second, first);
+        state.focus_next_pane();
+        assert_eq!(state.focused_pane_id().as_deref(), Some(first.as_str()));
+        state.focus_prev_pane();
+        assert_eq!(state.focused_pane_id().as_deref(), Some(second.as_str()));
+
+        state.new_tab();
+        let other_tab = state.focused_pane_id().expect("new tab pane");
+        state.focus_next_pane();
+        assert_eq!(
+            state.focused_pane_id().as_deref(),
+            Some(other_tab.as_str()),
+            "a single-pane tab must not jump to another tab"
+        );
+    }
+
+    #[test]
+    fn focus_next_pane_moves_keyboard_focus() {
+        let mut state = State {
+            bootstrapped: true,
+            spawn_cli_panes: false,
+            ..State::default()
+        };
+        isolate_one_pane(&mut state, "focus-a");
+        state.split_focused(SplitDir::Vertical);
+        let after_split = state.focused_pane_id().expect("split pane");
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.poll = Some(poll_state);
+        rt.frame(0.0);
+        rt.state.focus_next_pane();
+        let next = rt.state.focused_pane_id().expect("cycled pane");
+        assert_ne!(next, after_split);
+        rt.frame(0.05);
+        let focused = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key);
+        assert_eq!(
+            focused.as_deref(),
+            Some(format!("pane-{next}").as_str()),
+            "cycling panes must move keyboard focus onto the next pane"
+        );
+    }
+
+    #[test]
+    fn tab_stays_on_the_pane_so_split_resize_uses_hotkeys() {
+        let mut state = State {
+            bootstrapped: false,
+            spawn_cli_panes: true,
+            ..State::default()
+        };
+        isolate_one_pane(&mut state, "tab-a");
+        state.ensure_shells();
+        state.split_focused(SplitDir::Vertical);
+        let pane = state.focused_pane_id().expect("pane");
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.poll = Some(poll_state);
+        rt.frame(0.0);
+        rt.frame(0.05);
+        rt.key(KeyEvent {
+            key: Key::Tab,
+            mods: Mods::NONE,
+        });
+        rt.frame(0.05);
+        let focused = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key);
+        assert_eq!(
+            focused.as_deref(),
+            Some(format!("pane-{pane}").as_str()),
+            "Tab belongs to the shell, so the split divider is not reached by Tab"
+        );
+        let before = split_ratio(&rt.state.tabs[rt.state.active_tab].root).expect("split");
+        rt.state.resize_focused_split(1);
+        let after = split_ratio(&rt.state.tabs[rt.state.active_tab].root).expect("split");
+        assert!(
+            (after - before).abs() > 0.001,
+            "resize hotkey must change the parent split ratio"
+        );
+    }
+
+    fn split_ratio(node: &PaneNode) -> Option<f64> {
+        match node {
+            PaneNode::Split { ratio, .. } => Some(*ratio),
+            PaneNode::Leaf { .. } => None,
+        }
+    }
+
+    fn isolate_one_pane(state: &mut State, pane_id: &str) {
+        state.tabs = vec![session::TabState {
+            title: "pwsh".into(),
+            custom_title: None,
+            pinned: None,
+            color: None,
+            root: PaneNode::leaf(pane_id),
+        }];
+        state.active_tab = 0;
+        state.focused_pane = Some(pane_id.to_string());
+        state.pane_focus_pending = true;
     }
 }

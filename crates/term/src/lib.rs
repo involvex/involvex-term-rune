@@ -17,7 +17,7 @@ pub use profiles::{
     resolve_profile, resolve_spawn_cwd,
 };
 pub use rows::{
-    ColorRun, DEFAULT_BG, DEFAULT_FG, Rgb8, TermGeom, ThemeColors, ViewSelection, VisibleRow,
-    VisibleSnapshot, extract_visible_with_theme, parse_hex_rgb,
+    CellAttrs, ColorRun, DEFAULT_BG, DEFAULT_FG, Rgb8, TermGeom, ThemeColors, ViewSelection,
+    VisibleRow, VisibleSnapshot, extract_visible_with_theme, parse_hex_rgb,
 };
 pub use select::{CellPos, TermSelection, line_bounds, selected_text, word_at};

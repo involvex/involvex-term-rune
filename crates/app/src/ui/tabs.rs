@@ -97,8 +97,14 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
         k.c.bg_base.alpha(0.0)
     };
     let title = tab_title(tab, s, selected);
+    let bell = s.tab_has_bell(index);
     let close_idx = index;
-    row()
+    let label = if bell {
+        format!("Tab {title}, bell")
+    } else {
+        format!("Tab {title}")
+    };
+    let mut chip = row()
         .key(format!("tab-{index}"))
         .h(32.0)
         .px(10.0)
@@ -106,7 +112,7 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
         .center_y()
         .radius(6.0)
         .fill(bg)
-        .label(format!("Tab {title}"))
+        .label(label)
         .on_press(move |st: &mut State| {
             st.active_tab = index;
             if let Some(id) = st
@@ -116,23 +122,26 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
             {
                 st.focus_pane(id);
             }
-        })
-        .child(
-            text(title)
-                .font(if selected { FONT_UI_SEMIBOLD } else { FONT_UI })
-                .color(if selected {
-                    k.c.text_base
-                } else {
-                    k.c.text_muted
-                }),
-        )
-        .child(
-            text("×")
-                .font(FONT_UI)
-                .color(k.c.text_muted)
-                .label("Close tab")
-                .on_press(move |st: &mut State| st.close_tab(close_idx)),
-        )
+        });
+    if bell {
+        chip = chip.child(text("●").font(FONT_UI).color(k.c.text_accent).label("Bell"));
+    }
+    chip.child(
+        text(title)
+            .font(if selected { FONT_UI_SEMIBOLD } else { FONT_UI })
+            .color(if selected {
+                k.c.text_base
+            } else {
+                k.c.text_muted
+            }),
+    )
+    .child(
+        text("×")
+            .font(FONT_UI)
+            .color(k.c.text_muted)
+            .label("Close tab")
+            .on_press(move |st: &mut State| st.close_tab(close_idx)),
+    )
 }
 
 fn tab_title(tab: &TabState, s: &State, selected: bool) -> String {
@@ -147,13 +156,34 @@ fn tab_title(tab: &TabState, s: &State, selected: bool) -> String {
         }
         return custom.clone();
     }
+    let base = tab_osc_title(tab, s, selected).unwrap_or_else(|| tab.title.clone());
     if selected
         && s.settings.agent.show_pane_labels
         && let Some(label) = s.status.oc_tab_title.as_deref()
     {
         return format!("OC · {label}");
     }
-    tab.title.clone()
+    base
+}
+
+fn tab_osc_title(tab: &TabState, s: &State, selected: bool) -> Option<String> {
+    if selected
+        && let Some(id) = s.focused_pane_id()
+        && session::collect_leaves(&tab.root)
+            .into_iter()
+            .any(|node| matches!(node, session::PaneNode::Leaf { pane_id, .. } if pane_id == &id))
+        && let Some(title) = s.hub.get(&id).and_then(|p| p.shell_title())
+    {
+        return Some(title);
+    }
+    for node in session::collect_leaves(&tab.root) {
+        if let session::PaneNode::Leaf { pane_id, .. } = node
+            && let Some(title) = s.hub.get(pane_id).and_then(|p| p.shell_title())
+        {
+            return Some(title);
+        }
+    }
+    None
 }
 
 pub fn hairline(c: Color) -> El {

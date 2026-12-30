@@ -1,12 +1,12 @@
 use std::sync::{Mutex, OnceLock};
 
 use rune::{
-    Color, Cursor, Drag, El, Family, Key, KeyEvent, Phase, TextStyle, Tx, WheelEvent, col, el, row,
-    text,
+    Color, Cursor, Drag, El, Family, Key, KeyEvent, Phase, TextDecoration, TextStyle, Tx,
+    WheelEvent, col, el, row, text,
 };
 use rune_kit::Kit;
 use session::{PaneNode, SplitDir, collect_leaves, layout_panes, update_split_ratio};
-use term::{CellPos, Rgb8, ThemeColors, ViewSelection};
+use term::{CellAttrs, CellPos, Rgb8, ThemeColors, ViewSelection};
 
 use crate::State;
 
@@ -939,12 +939,12 @@ fn paint_row(
             col += 1;
             continue;
         }
-        let (run_fg, run_bg) = style_at(&line.runs, col, fg);
+        let (run_fg, run_bg, run_attrs) = style_at(&line.runs, col, fg);
         let start = col;
         let mut buf = String::new();
         while col < cols && !line.spacers.get(col).copied().unwrap_or(false) {
-            let (next_fg, next_bg) = style_at(&line.runs, col, fg);
-            if next_fg != run_fg || next_bg != run_bg {
+            let (next_fg, next_bg, next_attrs) = style_at(&line.runs, col, fg);
+            if next_fg != run_fg || next_bg != run_bg || next_attrs != run_attrs {
                 break;
             }
             buf.push(chars.get(col).copied().unwrap_or(' '));
@@ -969,14 +969,27 @@ fn paint_row(
                 bg,
             ));
         }
-        row_el = row_el.child(
-            text(buf)
-                .font(font)
-                .color(run_fg)
-                .absolute(start as f32 * cell_w, 0.0)
-                .h(cell_h)
-                .key(format!("pane-{pane_id}-run-{row_i}-{seg}")),
-        );
+        let mut run_font = font;
+        if run_attrs.bold {
+            run_font.weight = 700.0;
+        }
+        if run_attrs.italic {
+            run_font = run_font.italic();
+        }
+        let mut run_el = text(buf.clone())
+            .font(run_font)
+            .color(run_fg)
+            .absolute(start as f32 * cell_w, 0.0)
+            .h(cell_h)
+            .key(format!("pane-{pane_id}-run-{row_i}-{seg}"));
+        let bytes = buf.len();
+        if run_attrs.underline && bytes > 0 {
+            run_el = run_el.text_decoration(TextDecoration::underline(0..bytes));
+        }
+        if run_attrs.strikethrough && bytes > 0 {
+            run_el = run_el.text_decoration(TextDecoration::strikethrough(0..bytes));
+        }
+        row_el = row_el.child(run_el);
         seg += 1;
     }
     row_el
@@ -1014,13 +1027,17 @@ fn selection_cols(sel: ViewSelection, row: usize, cols: usize) -> Option<(usize,
     }
 }
 
-fn style_at(runs: &[term::ColorRun], col: usize, default_fg: Color) -> (Color, Option<Color>) {
+fn style_at(
+    runs: &[term::ColorRun],
+    col: usize,
+    default_fg: Color,
+) -> (Color, Option<Color>, CellAttrs) {
     for run in runs {
         if col >= run.start && col < run.end {
-            return (rgb_to_color(run.fg), run.bg.map(rgb_to_color));
+            return (rgb_to_color(run.fg), run.bg.map(rgb_to_color), run.attrs);
         }
     }
-    (default_fg, None)
+    (default_fg, None, CellAttrs::default())
 }
 
 fn rgb_to_color(c: Rgb8) -> Color {

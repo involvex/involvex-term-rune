@@ -90,6 +90,32 @@ jobs:
           cp target/release/involvex-term.exe involvex-term-windows-x64.exe
           sha256sum involvex-term-windows-x64.exe > involvex-term-windows-x64.exe.sha256
 
+      - name: Install Inno Setup 6
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer and sparse MSIX
+        shell: pwsh
+        env:
+          INVOLVEX_SIGN_PFX: ${{ secrets.INVOLVEX_SIGN_PFX }}
+          INVOLVEX_SIGN_PASSWORD: ${{ secrets.INVOLVEX_SIGN_PASSWORD }}
+        run: ./scripts/build-installer.ps1 -SkipCargoBuild -Version "${{ needs.meta.outputs.version }}"
+
+      - name: Stage installer assets
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.meta.outputs.version }}"
+          $src = "dist/installer"
+          foreach ($name in @(
+            "involvex-term-Windows-$ver-Setup.exe",
+            "involvex-term-Windows-$ver-Setup.exe.sha256",
+            "involvex-term-explorer-$ver.msix",
+            "involvex-term-explorer-$ver.msix.sha256"
+          )) {
+            $from = Join-Path $src $name
+            if (-not (Test-Path -LiteralPath $from)) { throw "Missing $from" }
+            Copy-Item -LiteralPath $from -Destination $name -Force
+          }
+
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
@@ -97,6 +123,10 @@ jobs:
           path: |
             involvex-term-windows-x64.exe
             involvex-term-windows-x64.exe.sha256
+            involvex-term-Windows-*-Setup.exe
+            involvex-term-Windows-*-Setup.exe.sha256
+            involvex-term-explorer-*.msix
+            involvex-term-explorer-*.msix.sha256
           if-no-files-found: error
 
   linux:
@@ -198,6 +228,10 @@ jobs:
           files: |
             involvex-term-windows-x64.exe
             involvex-term-windows-x64.exe.sha256
+            involvex-term-Windows-*-Setup.exe
+            involvex-term-Windows-*-Setup.exe.sha256
+            involvex-term-explorer-*.msix
+            involvex-term-explorer-*.msix.sha256
             involvex-term-linux-x64
             involvex-term-linux-x64.sha256
         env:

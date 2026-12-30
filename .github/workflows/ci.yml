@@ -69,3 +69,27 @@ jobs:
 
       - name: Test
         run: cargo test -p term -p session -p app --locked
+
+  installer-windows:
+    name: Build Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Rune pins
+        shell: pwsh
+        run: ./scripts/check-rune-pins.ps1
+
+      - name: Build desktop release binary
+        run: cargo build --release --locked -p desktop --bin involvex-term
+
+      - name: Install Inno Setup 6
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer (unsigned)
+        shell: pwsh
+        run: ./scripts/build-installer.ps1 -SkipCargoBuild

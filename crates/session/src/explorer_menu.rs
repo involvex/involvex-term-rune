@@ -3,7 +3,7 @@
 //! Windows: per-user HKCU keys under Directory, Directory\Background, and
 //! Drive — the same roots and `nt -d "%V"` command as the Electron app, so
 //! Rune and Electron share one menu. No admin. Win11 top-level (sparse MSIX)
-//! registration stays with the later installer.
+//! registration is owned by the installer; this module keeps classic verbs.
 //!
 //! Registry is the live source of truth; `window.explorerContextMenu` stores
 //! the Settings toggle intent. Linux/macOS have no Explorer verbs.

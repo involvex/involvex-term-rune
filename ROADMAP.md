@@ -7,14 +7,14 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 ## Later
 
 1. Gist sync
-2. Installers (Explorer Win11 sparse package / setup exe)
-3. Pane a11y polish
-4. Snapshot/mutex decoupling if flood or echo trails Windows Terminal
+2. Pane a11y polish
+3. Snapshot/mutex decoupling if flood or echo trails Windows Terminal
 
 ## Done
 
-- [x] Explorer context menu: Settings → Window toggle installs/removes the classic HKCU `InvolvexTerm` verbs (`nt -d "%V"`) shared with Electron; Win11 sparse MSIX / setup installer still Later
-- [x] SSH/SFTP client: PuTTY-like connect dialog + saved sessions, russh terminal panes, two-pane SFTP explorer with transfer queue, `ssh://`/`sftp://` URL confirm-and-open, in-app scheme registration toggle (real installer still Later)
+- [x] Installers: per-user Inno setup exe plus Win11 sparse Explorer MSIX (`scripts/build-installer.ps1`); classic HKCU verbs stay the fallback; unsigned unless `INVOLVEX_SIGN_PFX` is set
+- [x] Explorer context menu: Settings → Window toggle installs/removes the classic HKCU `InvolvexTerm` verbs (`nt -d "%V"`) shared with Electron; Win11 sparse MSIX ships with the installer
+- [x] SSH/SFTP client: PuTTY-like connect dialog + saved sessions, russh terminal panes, two-pane SFTP explorer with transfer queue, `ssh://`/`sftp://` URL confirm-and-open, in-app scheme registration toggle (installer does not write scheme keys)
 - [x] Tray icon, close/minimize to tray, quake dropdown, and `toggle-app` hide/show
 - [x] Single-instance argv (`sp` / `nt`) for `@involvex/term` CLI
 - [x] Phase 1 feel-gate: Windows GUI vs Windows Terminal on 26.12.2026; confirmed failures fixed (`docs/AUDIT-phase1.md`)

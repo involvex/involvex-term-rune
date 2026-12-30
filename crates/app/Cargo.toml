@@ -12,7 +12,7 @@ crate-type = ["rlib"]
 hot = ["rune/hot"]
 
 [dependencies]
-rune = { workspace = true }
+rune = { workspace = true, features = ["speech", "audio-decode"] }
 rune-kit = { workspace = true }
 rune-theme-opencode = { workspace = true }
 term = { path = "../term" }

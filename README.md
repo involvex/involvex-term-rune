@@ -28,6 +28,7 @@ Desktop-first MVP:
 - SGR attributes: bold, italic, underline, strikethrough, inverse, and dim paint on the terminal grid
 - Shell titles: OSC 0/2 update the tab label (custom title still wins) and the window title follows the focused pane
 - Bell badges: a background pane BEL marks its tab when Settings → Terminal completion toast is on; focusing the tab clears the badge
+- Completion speech and sound: Settings → Terminal can speak `{tab} finished` and play a local audio file when a background pane bells
 
 Not yet: Store full-package MSIX, Node plugins, updater download/install.
 

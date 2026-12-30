@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod completion;
 mod hotkeys;
 mod shell;
 pub mod ssh_ui;
@@ -549,6 +550,12 @@ pub struct State {
     pub pane_revision: u64,
     /// Panes that rang BEL while their tab was unfocused.
     pub bell_panes: HashSet<String>,
+    /// Lazy TTS handle. Tests use [`rune::FakeSpeech`]; the desktop uses the platform voice.
+    pub(crate) speech: Option<rune::Speech>,
+    #[cfg(test)]
+    pub(crate) speech_fake: rune::FakeSpeech,
+    /// Kept alive so a completion clip is not dropped mid-playback.
+    pub(crate) completion_player: Option<rune::AudioClipPlayer>,
     pub last_window_title: String,
     pub cursor_blink_on: bool,
     cursor_blink_tick: f64,
@@ -704,6 +711,10 @@ impl Default for State {
             status_tick: -1.0,
             pane_revision: 0,
             bell_panes: HashSet::new(),
+            speech: None,
+            #[cfg(test)]
+            speech_fake: rune::FakeSpeech::new(),
+            completion_player: None,
             last_window_title: TITLE.to_string(),
             cursor_blink_on: true,
             cursor_blink_tick: 0.0,
@@ -1705,9 +1716,11 @@ impl State {
     }
 
     /// Latch BEL badges for unfocused tabs. Focused-tab bells are consumed.
+    /// Speech and sound follow the same background BEL, independently of the badge toggle.
     pub fn ingest_pane_alerts(&mut self) -> bool {
         let mut changed = false;
-        let enabled = self.settings.terminal.completion_bell;
+        let badge = self.settings.terminal.completion_bell;
+        let armed = self.completion_alerts_armed();
         let active_ids: HashSet<String> = self
             .tabs
             .get(self.active_tab)
@@ -1728,14 +1741,15 @@ impl State {
             if !handle.take_bell() {
                 continue;
             }
-            if !enabled || active_ids.contains(&id) {
+            if !armed || active_ids.contains(&id) {
                 continue;
             }
-            if self.bell_panes.insert(id) {
+            if badge && self.bell_panes.insert(id.clone()) {
                 changed = true;
             }
+            self.announce_background_completion(&id);
         }
-        if !enabled && !self.bell_panes.is_empty() {
+        if !badge && !self.bell_panes.is_empty() {
             self.bell_panes.clear();
             changed = true;
         }

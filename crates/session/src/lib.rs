@@ -5,6 +5,7 @@
 pub mod agent;
 pub mod cli;
 pub mod clipboard_ring;
+pub mod completion;
 pub mod crash;
 pub mod env_hooks;
 pub mod explorer_menu;
@@ -39,6 +40,7 @@ pub use clipboard_ring::{
     clear_persisted_clipboard_ring, clipboard_ring_path, list_clipboard_ring, load_clipboard_ring,
     record_clipboard, save_clipboard_ring,
 };
+pub use completion::{completion_speech_text, is_completion_sound_path};
 pub use crash::{
     crash_log_name, format_crash_report, install_panic_hook, log_current_panic, logs_dir,
     write_crash_report,

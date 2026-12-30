@@ -106,8 +106,33 @@ struct PaneInner {
     cols: u16,
     rows: u16,
     theme: ThemeColors,
+    /// Last OSC 0/2 title, sanitized. `None` after reset or when never set.
+    title: Option<String>,
+    /// Sticky BEL until the UI takes it.
+    bell: bool,
     #[cfg(test)]
     extracts: u64,
+}
+
+const MAX_TITLE_CHARS: usize = 128;
+
+fn sanitize_title(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    for ch in raw.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        out.push(ch);
+        if out.chars().count() >= MAX_TITLE_CHARS {
+            break;
+        }
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
@@ -207,6 +232,22 @@ impl PaneHandle {
 
     pub fn cwd(&self) -> PathBuf {
         self.inner.lock().cwd.clone()
+    }
+
+    /// Latest OSC 0/2 title for this pane, if the shell has set one.
+    pub fn shell_title(&self) -> Option<String> {
+        let mut g = self.inner.lock();
+        g.drain_events();
+        g.title.clone()
+    }
+
+    /// Consume a pending BEL. Returns true once per coalesced burst.
+    pub fn take_bell(&self) -> bool {
+        let mut g = self.inner.lock();
+        g.drain_events();
+        let rang = g.bell;
+        g.bell = false;
+        rang
     }
 
     pub fn write(&self, bytes: &[u8]) -> Result<()> {
@@ -480,8 +521,28 @@ fn wait_child(child: &mut dyn portable_pty::Child) {
 impl PaneInner {
     fn drain_events(&mut self) {
         while let Ok(ev) = self.event_rx.try_recv() {
-            if let Event::PtyWrite(text) = ev {
-                let _ = self.writer.write_all(text.as_bytes());
+            match ev {
+                Event::PtyWrite(text) => {
+                    let _ = self.writer.write_all(text.as_bytes());
+                }
+                Event::Title(title) => {
+                    let next = sanitize_title(&title);
+                    if self.title != next {
+                        self.title = next;
+                        self.mark_dirty();
+                    }
+                }
+                Event::ResetTitle => {
+                    if self.title.take().is_some() {
+                        self.mark_dirty();
+                    }
+                }
+                Event::Bell if !self.bell => {
+                    self.bell = true;
+                    self.mark_dirty();
+                }
+                Event::Bell => {}
+                _ => {}
             }
         }
     }
@@ -766,6 +827,8 @@ impl TermHub {
             selection: None,
             cols,
             rows,
+            title: None,
+            bell: false,
             #[cfg(test)]
             extracts: 1,
         }));
@@ -896,6 +959,8 @@ fn spawn_pane(
         selection: None,
         cols,
         rows,
+        title: None,
+        bell: false,
         #[cfg(test)]
         extracts: 1,
     }));
@@ -1158,5 +1223,35 @@ mod tests {
             pane.process_id().expect("child pid")
         };
         wait_until_dead(pid);
+    }
+
+    #[test]
+    fn osc_title_is_sanitized_and_reset() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc-title").expect("spawn");
+        pane.feed_output(b"\x1b]0;Hello\x01Title\x07");
+        assert_eq!(pane.shell_title().as_deref(), Some("HelloTitle"));
+        let long = "x".repeat(200);
+        pane.feed_output(format!("\x1b]2;{long}\x07").as_bytes());
+        let title = pane.shell_title().expect("capped title");
+        assert_eq!(title.chars().count(), 128);
+        pane.feed_output(b"\x1b]0;\x07");
+        assert!(
+            pane.shell_title().is_none(),
+            "empty OSC title should reset: {:?}",
+            pane.shell_title()
+        );
+        hub.kill("osc-title");
+    }
+
+    #[test]
+    fn bel_sets_and_clears_pending_flag() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc-bell").expect("spawn");
+        assert!(!pane.take_bell());
+        pane.feed_output(b"\x07\x07");
+        assert!(pane.take_bell(), "BEL must latch until taken");
+        assert!(!pane.take_bell(), "second take should be clear");
+        hub.kill("osc-bell");
     }
 }

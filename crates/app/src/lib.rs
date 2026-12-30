@@ -7,7 +7,7 @@ pub mod sync_ui;
 mod ui;
 mod view;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -543,6 +543,9 @@ pub struct State {
     bootstrapped: bool,
     status_tick: f64,
     pub pane_revision: u64,
+    /// Panes that rang BEL while their tab was unfocused.
+    pub bell_panes: HashSet<String>,
+    pub last_window_title: String,
     pub cursor_blink_on: bool,
     cursor_blink_tick: f64,
     pub term_menu: Option<TermMenu>,
@@ -693,6 +696,8 @@ impl Default for State {
             bootstrapped: false,
             status_tick: -1.0,
             pane_revision: 0,
+            bell_panes: HashSet::new(),
+            last_window_title: TITLE.to_string(),
             cursor_blink_on: true,
             cursor_blink_tick: 0.0,
             term_menu: None,
@@ -879,6 +884,7 @@ impl State {
 
     pub fn focus_pane(&mut self, id: String) {
         self.focused_pane = Some(id.clone());
+        self.clear_tab_bells(self.active_tab);
         if let Some(p) = self.hub.get(&id) {
             let cwd = p.cwd().display().to_string();
             if cwd != self.git_cwd {
@@ -1196,6 +1202,7 @@ impl State {
             .tabs
             .get(index)
             .map(|t| first_leaf_id(&t.root).to_string());
+        self.clear_tab_bells(index);
         self.close_find();
         self.request_status_refresh(false);
         self.persist_session();
@@ -1685,6 +1692,90 @@ impl State {
         dirty
     }
 
+    /// Latch BEL badges for unfocused tabs. Focused-tab bells are consumed.
+    pub fn ingest_pane_alerts(&mut self) -> bool {
+        let mut changed = false;
+        let enabled = self.settings.terminal.completion_bell;
+        let active_ids: HashSet<String> = self
+            .tabs
+            .get(self.active_tab)
+            .map(|tab| {
+                collect_leaves(&tab.root)
+                    .into_iter()
+                    .filter_map(|node| match node {
+                        PaneNode::Leaf { pane_id, .. } => Some(pane_id.clone()),
+                        PaneNode::Split { .. } => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in self.hub.ids() {
+            let Some(handle) = self.hub.get(&id) else {
+                continue;
+            };
+            if !handle.take_bell() {
+                continue;
+            }
+            if !enabled || active_ids.contains(&id) {
+                continue;
+            }
+            if self.bell_panes.insert(id) {
+                changed = true;
+            }
+        }
+        if !enabled && !self.bell_panes.is_empty() {
+            self.bell_panes.clear();
+            changed = true;
+        }
+        changed
+    }
+
+    pub fn tab_has_bell(&self, index: usize) -> bool {
+        if index == self.active_tab {
+            return false;
+        }
+        let Some(tab) = self.tabs.get(index) else {
+            return false;
+        };
+        collect_leaves(&tab.root)
+            .into_iter()
+            .any(|node| match node {
+                PaneNode::Leaf { pane_id, .. } => self.bell_panes.contains(pane_id),
+                PaneNode::Split { .. } => false,
+            })
+    }
+
+    fn clear_tab_bells(&mut self, index: usize) {
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        for node in collect_leaves(&tab.root) {
+            if let PaneNode::Leaf { pane_id, .. } = node {
+                self.bell_panes.remove(pane_id);
+                if let Some(handle) = self.hub.get(pane_id) {
+                    let _ = handle.take_bell();
+                }
+            }
+        }
+    }
+
+    pub fn focused_window_title(&self) -> String {
+        let pane_title = self.focused_pane_id().and_then(|id| {
+            let tab = self.tabs.get(self.active_tab)?;
+            if let Some(custom) = tab.custom_title.as_deref().filter(|t| !t.is_empty()) {
+                return Some(custom.to_string());
+            }
+            self.hub
+                .get(&id)
+                .and_then(|p| p.shell_title())
+                .or_else(|| Some(tab.title.clone()).filter(|t| !t.is_empty()))
+        });
+        match pane_title {
+            Some(title) if title != TITLE => format!("{title} — {TITLE}"),
+            _ => TITLE.to_string(),
+        }
+    }
+
     pub fn persist_shell_memory(&self) {
         let _ = session::save_shell_memory(&session::shell_memory_path(), &self.shell_memory);
     }
@@ -1724,6 +1815,7 @@ impl State {
         let tab = self.tabs.remove(index);
         for leaf in session::collect_leaves(&tab.root) {
             if let PaneNode::Leaf { pane_id, .. } = leaf {
+                self.bell_panes.remove(pane_id);
                 self.hub.kill(pane_id);
             }
         }
@@ -2143,6 +2235,15 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     if s.ingest_shell_events() {
+        changed = true;
+    }
+    if s.ingest_pane_alerts() {
+        changed = true;
+    }
+    let next_title = s.focused_window_title();
+    if next_title != s.last_window_title {
+        s.last_window_title = next_title.clone();
+        tx.set_title(next_title);
         changed = true;
     }
     s.apply_pane_sizes();

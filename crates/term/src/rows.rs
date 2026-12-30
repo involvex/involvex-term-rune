@@ -23,12 +23,26 @@ impl Rgb8 {
     }
 }
 
+/// SGR attributes carried on a color run. Inverse and dim are resolved into
+/// `fg` / `bg` at extract time; bold, italic, underline, and strikethrough
+/// stay on the run so the renderer can paint them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CellAttrs {
+    pub bold: bool,
+    pub italic: bool,
+    pub dim: bool,
+    pub inverse: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColorRun {
     pub start: usize,
     pub end: usize,
     pub fg: Rgb8,
     pub bg: Option<Rgb8>,
+    pub attrs: CellAttrs,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,6 +179,51 @@ fn resolve_color(c: AColor, cell_fg: bool, theme: ThemeColors) -> Rgb8 {
     }
 }
 
+fn cell_attrs(flags: Flags) -> CellAttrs {
+    CellAttrs {
+        bold: flags.intersects(Flags::BOLD),
+        italic: flags.intersects(Flags::ITALIC),
+        dim: flags.intersects(Flags::DIM),
+        inverse: flags.intersects(Flags::INVERSE),
+        underline: flags.intersects(
+            Flags::UNDERLINE
+                | Flags::DOUBLE_UNDERLINE
+                | Flags::UNDERCURL
+                | Flags::DOTTED_UNDERLINE
+                | Flags::DASHED_UNDERLINE,
+        ),
+        strikethrough: flags.intersects(Flags::STRIKEOUT),
+    }
+}
+
+fn dim_rgb(color: Rgb8, toward: Rgb8) -> Rgb8 {
+    let mix = |c: u8, t: u8| ((u16::from(c) * 2 + u16::from(t)) / 3) as u8;
+    Rgb8::new(
+        mix(color.r, toward.r),
+        mix(color.g, toward.g),
+        mix(color.b, toward.b),
+    )
+}
+
+/// Resolve inverse/dim into concrete colors. Default background stays `None`
+/// so the pane fill can paint the theme background unless inverse needs a fill.
+fn resolve_cell_colors(
+    mut fg: Rgb8,
+    mut bg: Option<Rgb8>,
+    attrs: CellAttrs,
+    theme: ThemeColors,
+) -> (Rgb8, Option<Rgb8>) {
+    if attrs.inverse {
+        let filled = bg.unwrap_or(theme.bg);
+        bg = Some(fg);
+        fg = filled;
+    }
+    if attrs.dim {
+        fg = dim_rgb(fg, bg.unwrap_or(theme.bg));
+    }
+    (fg, bg)
+}
+
 fn indexed_rgb(i: u8, theme: ThemeColors) -> Option<Rgb8> {
     if i < 16 {
         let named = match i {
@@ -225,6 +284,7 @@ pub fn extract_visible_with_theme<T>(
         let mut run_start = 0usize;
         let mut run_fg = theme.fg;
         let mut run_bg: Option<Rgb8> = None;
+        let mut run_attrs = CellAttrs::default();
 
         for col in 0..cols {
             let cell = &grid[Point::new(line_idx, Column(col))];
@@ -236,26 +296,31 @@ pub fn extract_visible_with_theme<T>(
             spacers.push(spacer);
             text.push(ch);
 
-            let fg = resolve_color(cell.fg, true, theme);
-            let bg = {
+            let attrs = cell_attrs(flags);
+            let raw_fg = resolve_color(cell.fg, true, theme);
+            let raw_bg = {
                 let b = resolve_color(cell.bg, false, theme);
                 if b == theme.bg { None } else { Some(b) }
             };
+            let (fg, bg) = resolve_cell_colors(raw_fg, raw_bg, attrs, theme);
 
             if col == 0 {
                 run_fg = fg;
                 run_bg = bg;
+                run_attrs = attrs;
                 run_start = 0;
-            } else if fg != run_fg || bg != run_bg {
+            } else if fg != run_fg || bg != run_bg || attrs != run_attrs {
                 runs.push(ColorRun {
                     start: run_start,
                     end: col,
                     fg: run_fg,
                     bg: run_bg,
+                    attrs: run_attrs,
                 });
                 run_start = col;
                 run_fg = fg;
                 run_bg = bg;
+                run_attrs = attrs;
             }
         }
         runs.push(ColorRun {
@@ -263,6 +328,7 @@ pub fn extract_visible_with_theme<T>(
             end: cols,
             fg: run_fg,
             bg: run_bg,
+            attrs: run_attrs,
         });
 
         // Trim trailing spaces from text for LiveText equality, keep full runs for layout.
@@ -397,5 +463,85 @@ mod tests {
                 .map(|l| l.text.clone())
                 .collect::<Vec<_>>()
         );
+    }
+
+    fn first_run(snap: &VisibleSnapshot) -> &ColorRun {
+        snap.lines[0]
+            .runs
+            .iter()
+            .find(|r| r.start == 0)
+            .expect("first run")
+    }
+
+    fn feed(bytes: &[u8]) -> VisibleSnapshot {
+        let geom = TermGeom::new(16, 2);
+        let mut term = Term::new(Config::default(), &geom, VoidListener);
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut term, bytes);
+        extract_visible(&term, 1)
+    }
+
+    #[test]
+    fn plain_cells_keep_default_attrs() {
+        let snap = feed(b"A");
+        let run = first_run(&snap);
+        assert_eq!(run.attrs, CellAttrs::default());
+        assert_eq!(run.fg, DEFAULT_FG);
+        assert!(run.bg.is_none());
+    }
+
+    #[test]
+    fn sgr_bold_italic_underline_and_strike_split_runs() {
+        let snap = feed(b"\x1b[1mB\x1b[0m\x1b[3mI\x1b[0m\x1b[4mU\x1b[0m\x1b[9mS\x1b[0m");
+        let line = &snap.lines[0];
+        let bold = line.runs.iter().find(|r| r.attrs.bold).expect("bold run");
+        let italic = line
+            .runs
+            .iter()
+            .find(|r| r.attrs.italic)
+            .expect("italic run");
+        let under = line
+            .runs
+            .iter()
+            .find(|r| r.attrs.underline)
+            .expect("underline run");
+        let strike = line
+            .runs
+            .iter()
+            .find(|r| r.attrs.strikethrough)
+            .expect("strike run");
+        assert!(!bold.attrs.italic && !italic.attrs.bold);
+        assert!(under.attrs.underline);
+        assert!(strike.attrs.strikethrough);
+        assert!(line.text.starts_with("BIUS"), "{:?}", line.text);
+    }
+
+    #[test]
+    fn inverse_swaps_fg_and_bg() {
+        let theme = ThemeColors::from_hex("#06D700", "#000000");
+        let geom = TermGeom::new(8, 2);
+        let mut term = Term::new(Config::default(), &geom, VoidListener);
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut term, b"\x1b[7mX");
+        let snap = extract_visible_with_theme(&term, 1, theme);
+        let run = first_run(&snap);
+        assert!(run.attrs.inverse);
+        assert_eq!(run.fg, theme.bg);
+        assert_eq!(run.bg, Some(theme.fg));
+    }
+
+    #[test]
+    fn dim_blends_fg_toward_bg() {
+        let theme = ThemeColors::from_hex("#06D700", "#000000");
+        let geom = TermGeom::new(8, 2);
+        let mut term = Term::new(Config::default(), &geom, VoidListener);
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut term, b"\x1b[2mD");
+        let snap = extract_visible_with_theme(&term, 1, theme);
+        let run = first_run(&snap);
+        assert!(run.attrs.dim);
+        assert_ne!(run.fg, theme.fg, "dim must darken the foreground");
+        assert!(run.bg.is_none());
+        assert_eq!(run.fg, dim_rgb(theme.fg, theme.bg));
     }
 }

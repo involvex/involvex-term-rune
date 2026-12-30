@@ -23,6 +23,9 @@ Desktop-first MVP:
 - Windows installer: per-user `involvex-term-Windows-<version>-Setup.exe` plus a sparse MSIX so Win11 shows Open in involvex-term on the top-level Explorer menu
 - Panic/crash logs in `~/.involvex-term/logs/`
 - Gist sync: Settings → Sync signs in with GitHub Device Flow and pushes/pulls portable prefs through a private gist shared with the Electron app
+- SGR attributes: bold, italic, underline, strikethrough, inverse, and dim paint on the terminal grid
+- Shell titles: OSC 0/2 update the tab label (custom title still wins) and the window title follows the focused pane
+- Bell badges: a background pane BEL marks its tab when Settings → Terminal completion toast is on; focusing the tab clears the badge
 
 Not yet: Store full-package MSIX, Node plugins, updater.
 

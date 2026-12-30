@@ -1951,6 +1951,7 @@ dependencies = [
  "rune-runtime-paint",
  "rune-shape",
  "rune-shell",
+ "rune-speech",
  "rune-spell",
  "rune-staging",
  "rune-text",
@@ -1978,6 +1979,11 @@ dependencies = [
 
 [[package]]
 name = "rune-alloc"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=080b6271e3f0d3e15b2d7c0a718265217a6a8084#080b6271e3f0d3e15b2d7c0a718265217a6a8084"
+
+[[package]]
+name = "rune-audio"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=080b6271e3f0d3e15b2d7c0a718265217a6a8084#080b6271e3f0d3e15b2d7c0a718265217a6a8084"
 
@@ -2258,6 +2264,7 @@ dependencies = [
  "bytemuck",
  "js-sys",
  "libc",
+ "rune-audio",
  "rune-core",
  "rune-dbus",
  "rune-gpu",
@@ -2467,6 +2474,18 @@ dependencies = [
  "rune-x11",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "rune-speech"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=080b6271e3f0d3e15b2d7c0a718265217a6a8084#080b6271e3f0d3e15b2d7c0a718265217a6a8084"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]

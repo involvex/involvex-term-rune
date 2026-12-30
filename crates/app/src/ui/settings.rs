@@ -484,7 +484,7 @@ fn terminal_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             k,
             "Custom completion sound",
             &s.edit_completion_sound,
-            "Optional path to .wav / .mp3",
+            "Optional path to wav, mp3, ogg, m4a, aac, webm, or flac",
             "completion-sound",
             |st| &mut st.edit_completion_sound,
         ))

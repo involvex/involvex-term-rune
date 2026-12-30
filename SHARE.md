@@ -1,10 +1,10 @@
 # Share draft
 
 ## Audience
-People who use both the Electron involvex-term and the Rune desktop and want the same portable settings on each machine.
+People who leave long builds in a background tab and want the terminal to say or play when that pane finishes.
 
 ## Announcement
-Involvex Term’s Rune desktop can now sign in to GitHub with the device-code flow and push or pull portable settings through a private gist. The gist file and `~/.involvex-term/sync.json` match the Electron app, so a sign-in on one client works on the other. Clipboard history stays on the machine; recent directories and commands sync only if you opt in. Repo: https://github.com/involvex/involvex-term-rune
+Involvex Term’s Rune desktop can now speak and play a sound when a background pane rings BEL. Speech is opt-in under Settings → Terminal and says the tab title plus “finished”. A custom completion sound path accepts wav, mp3, ogg, m4a, aac, webm, and flac. Tab badges stay independent of those two options. Repo: https://github.com/involvex/involvex-term-rune
 
 ## Free channels (pick one)
 - GitHub README / Discussions / release notes

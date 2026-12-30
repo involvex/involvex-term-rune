@@ -23,6 +23,8 @@ pub mod snippets;
 pub mod ssh_sessions;
 pub mod sys;
 pub mod term_links;
+pub mod updates;
+pub mod window_geom;
 
 pub use agent::{
     FOOTER_LIMIT, OpencodeSession, OpencodeStatus, get_opencode_status, interrupt_bytes,
@@ -103,3 +105,8 @@ pub use term_links::{
     ContextHit, HitKind, classify_text, copy_label, hit_at_col, open_label, path_for_open,
     resolve_context_hit, trim_trail,
 };
+pub use updates::{
+    LatestRelease, RELEASES_PAGE, current_version, fetch_latest_release, normalize_version,
+    parse_latest_release, version_is_newer,
+};
+pub use window_geom::{WorkRect, clamp_window_frame, fallback_window_frame, origin_on_screen};

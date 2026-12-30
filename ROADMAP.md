@@ -4,15 +4,11 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 ## Now
 
-1. Window geometry persistence: save and restore `window.x` / `window.y` / width / height / maximized via `on_window_event`, debounced into `settings.json`; re-clamp to a visible work area on restore and when a monitor disappears, keeping the work-area fallback when `x` / `y` are unset
-2. Completion speech and sound: opt-in `completion_speech` (needs the Rune `speech` feature, which this app does not enable yet) and `completion_sound`; visual BEL badges already ship
-3. Tab management: rename (`custom_title`, persisted, cleared by "Reset title"), move left/right (hotkey + palette), drag reorder on the tab strip, pin/unpin (`pinned`), and optional tab color (`color`)
-4. Prompt marks and jump to previous/next command: parse OSC 133 and 633 A/B/C/D in the OSC intercept; `mark-prompt`, `prev-mark`, `next-mark` jump and highlight; command text keeps feeding shell memory
-5. Check for updates (check only): `check-updates` hotkey and Settings toggle query GitHub Releases (`tag_name`) and show a non-blocking update banner/link when a newer version exists; startup check honours `window.checkUpdatesOnStartup`; no auto-download or install
-6. Multi-line paste confirmation: when pasted text contains line breaks and bracketed paste is off (or `pasteWarn` is on), show a confirm dialog; bracketed paste stays unchanged
-7. OSC 52 clipboard: opt-in `terminal.osc52` setting with a size cap; store respects the copy ring, read requires a prompt gate, and it is off by default; unknown-key preservation keeps `settings.json` safe for Electron
-8. Reality pass on Settings placeholders: label Acrylic/Mica, plugin loader, updater, and `terminal.webgl` as "not available in the Rune build" (or hide them) instead of leaving dead toggles; keep their keys round-tripping
-9. CI: include `-p ssh` in the test job so the localhost russh fixture runs instead of only manually
+1. Completion speech and sound: opt-in `completion_speech` (needs the Rune `speech` feature, which this app does not enable yet) and `completion_sound`; visual BEL badges already ship
+2. Tab management: rename (`custom_title`, persisted, cleared by "Reset title"), move left/right (hotkey + palette), drag reorder on the tab strip, pin/unpin (`pinned`), and optional tab color (`color`)
+3. Prompt marks and jump to previous/next command: parse OSC 133 and 633 A/B/C/D in the OSC intercept; `mark-prompt`, `prev-mark`, `next-mark` jump and highlight; command text keeps feeding shell memory
+4. Multi-line paste confirmation: when pasted text contains line breaks and bracketed paste is off (or `pasteWarn` is on), show a confirm dialog; bracketed paste stays unchanged
+5. OSC 52 clipboard: opt-in `terminal.osc52` setting with a size cap; store respects the copy ring, read requires a prompt gate, and it is off by default; unknown-key preservation keeps `settings.json` safe for Electron
 
 ## Later
 
@@ -26,6 +22,10 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 ## Done
 
+- [x] Window geometry persistence: save and restore `window.x` / `window.y` / width / height / maximized from Rune placement events, debounced into `settings.json`; re-clamp to a visible work area on restore and when a monitor disappears; unset `x` / `y` keeps the work-area fallback
+- [x] Check for updates (check only): `Ctrl+Shift+U`, palette, and Settings query GitHub Releases `tag_name` and show a non-blocking banner/link when newer; startup honours `window.checkUpdatesOnStartup`; no download or install
+- [x] Settings reality pass: Acrylic/Mica, plugin loader, and `terminal.webgl` are labeled unavailable in the Rune build; keys still round-trip. Update download/install stays Later
+- [x] CI: test jobs run `cargo test -p ssh -p term -p session -p app --locked` so the localhost russh fixture runs on every PR
 - [x] SGR text attributes: `ColorRun` carries bold/italic/dim/inverse/underline/strikethrough; inverse and dim resolve into fg/bg; the grid paints weight, italic, underline, and strikeout
 - [x] Shell title (OSC 0/2): pane handles surface sanitized titles; tabs prefer custom title, then OSC title, then profile title; the window title follows the focused pane
 - [x] Bell badges: `Event::Bell` badges an unfocused tab when `terminal.completionBell` is on (shared schema default remains true); focusing the tab clears the badge. Speech and sound stay Now

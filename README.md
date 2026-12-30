@@ -23,11 +23,13 @@ Desktop-first MVP:
 - Windows installer: per-user `involvex-term-Windows-<version>-Setup.exe` plus a sparse MSIX so Win11 shows Open in involvex-term on the top-level Explorer menu
 - Panic/crash logs in `~/.involvex-term/logs/`
 - Gist sync: Settings → Sync signs in with GitHub Device Flow and pushes/pulls portable prefs through a private gist shared with the Electron app
+- Window geometry: move/resize/maximize is saved to `settings.json` and restored on the next launch, clamped to a visible work area
+- Check for updates: `Ctrl+Shift+U` or Settings looks up the latest GitHub Release and shows a banner when a newer version exists (no download or install)
 - SGR attributes: bold, italic, underline, strikethrough, inverse, and dim paint on the terminal grid
 - Shell titles: OSC 0/2 update the tab label (custom title still wins) and the window title follows the focused pane
 - Bell badges: a background pane BEL marks its tab when Settings → Terminal completion toast is on; focusing the tab clears the badge
 
-Not yet: Store full-package MSIX, Node plugins, updater.
+Not yet: Store full-package MSIX, Node plugins, updater download/install.
 
 Fresh installs default to green-on-black (`#06D700` / `#000000`) and start directory `D:\repos`. An existing `~/.involvex-term/settings.json` is left unchanged.
 
@@ -49,7 +51,7 @@ rune check
 rune dev
 cargo build --workspace --locked
 cargo clippy --workspace --locked -- -D warnings
-cargo test -p term -p session -p app --locked
+cargo test -p ssh -p term -p session -p app --locked
 pwsh -File scripts/release.ps1 -DryRun
 pwsh -File scripts/build-installer.ps1
 ```

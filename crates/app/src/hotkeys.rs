@@ -225,8 +225,9 @@ pub fn dispatch(s: &mut State, ev: &KeyEvent) -> bool {
         "focus-prev-pane" => s.focus_prev_pane(),
         "resize-split-grow" => s.resize_focused_split(1),
         "resize-split-shrink" => s.resize_focused_split(-1),
+        "check-updates" => s.check_for_updates(),
         // Persist-only actions: consume the chord so it does not reach the shell.
-        "mark-prompt" | "prev-mark" | "next-mark" | "check-updates" => {}
+        "mark-prompt" | "prev-mark" | "next-mark" => {}
         _ => return false,
     }
     true

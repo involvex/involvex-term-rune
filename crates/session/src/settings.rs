@@ -989,6 +989,34 @@ mod tests {
     }
 
     #[test]
+    fn window_origin_and_unavailable_keys_round_trip() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(
+            &path,
+            r##"{
+              "window":{"width":1100,"height":700,"x":120,"y":80,"maximized":true,"acrylic":true,"checkUpdatesOnStartup":false},
+              "terminal":{"webgl":true,"completionSpeech":true}
+            }"##,
+        )
+        .unwrap();
+        let loaded = load_settings(&path);
+        assert_eq!(loaded.settings.window.x, Some(120));
+        assert_eq!(loaded.settings.window.y, Some(80));
+        assert!(loaded.settings.window.maximized);
+        assert!(loaded.settings.window.acrylic);
+        assert!(!loaded.settings.window.check_updates_on_startup);
+        assert!(loaded.settings.terminal.webgl);
+        save_settings(&path, &loaded.settings, &loaded.raw).unwrap();
+        let again = load_settings(&path);
+        assert_eq!(again.settings.window.x, Some(120));
+        assert_eq!(again.settings.window.y, Some(80));
+        assert!(again.settings.window.acrylic);
+        assert!(again.settings.terminal.webgl);
+        assert!(again.settings.terminal.completion_speech);
+    }
+
+    #[test]
     fn project_profile_longest_prefix() {
         let rules = vec![
             ProjectProfileRule {

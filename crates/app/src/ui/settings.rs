@@ -533,13 +533,10 @@ fn terminal_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             },
             "show-scrollbar",
         ))
-        .child(toggle(
+        .child(unavailable_toggle(
             k,
             "WebGL terminal renderer",
             s.settings.terminal.webgl,
-            |st| {
-                st.settings.terminal.webgl = !st.settings.terminal.webgl;
-            },
             "webgl",
         ))
         .child(labeled_select(
@@ -1105,16 +1102,15 @@ fn window_body(s: &State, k: &Kit) -> El {
         .w_full()
         .gap(10.0)
         .child(section_title(k, "Window & Tray"))
-        .child(toggle(
+        .child(unavailable_toggle(
             k,
             "Windows 11 mica backdrop (title bar)",
             s.settings.window.acrylic,
-            |st| st.settings.window.acrylic = !st.settings.window.acrylic,
             "window-acrylic",
         ))
         .child(toggle(
             k,
-            "Check for updates on startup (packaged installs)",
+            "Check for updates on startup",
             s.settings.window.check_updates_on_startup,
             |st| {
                 st.settings.window.check_updates_on_startup =
@@ -1122,6 +1118,13 @@ fn window_body(s: &State, k: &Kit) -> El {
             },
             "check-updates",
         ))
+        .child(
+            Button::new("Check for updates")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| st.check_for_updates())
+                .build(k)
+                .key("check-updates-now"),
+        )
         .child(
             Field::new()
                 .label("Width")
@@ -1186,9 +1189,10 @@ fn window_body(s: &State, k: &Kit) -> El {
             "tray-close",
         ))
         .child(
-            text("Acrylic and updater runtime stay Later; values persist.")
+            text("Acrylic/Mica is not available in the Rune build. Update checks look up GitHub Releases only.")
                 .font(FONT_HINT)
-                .color(k.c.text_muted),
+                .color(k.c.text_muted)
+                .wrap(),
         )
         .child(section_title(k, "Quake dropdown (global hotkey)"))
         .child(toggle(
@@ -1419,24 +1423,14 @@ fn plugins_body(s: &State, k: &Kit) -> El {
         .gap(10.0)
         .child(section_title(k, "Local plugins"))
         .child(
-            text("Plugin loader stays Later. Enable and trusted names persist in settings.json.")
+            text("Plugin loader is not available in the Rune build. Enable and trusted names still persist in settings.json.")
                 .font(FONT_HINT)
                 .color(k.c.text_muted),
         )
-        .child(toggle(
+        .child(unavailable_toggle(
             k,
             "Enable plugins",
             s.settings.plugins.enabled,
-            |st| {
-                st.settings.plugins.enabled = !st.settings.plugins.enabled;
-                if st.settings.plugins.enabled {
-                    for name in list_plugin_candidates() {
-                        if !st.settings.plugins.trusted.contains(&name) {
-                            st.settings.plugins.trusted.push(name);
-                        }
-                    }
-                }
-            },
             "plugins-enabled",
         ));
     let found = list_plugin_candidates();
@@ -1674,7 +1668,7 @@ fn sync_body(s: &State, k: &Kit) -> El {
     body.child(section_title(k, "Backup & updates"))
         .child(toggle(
             k,
-            "Check for updates on startup (packaged installs)",
+            "Check for updates on startup",
             s.settings.window.check_updates_on_startup,
             |st| {
                 st.settings.window.check_updates_on_startup =
@@ -1747,7 +1741,14 @@ fn sync_body(s: &State, k: &Kit) -> El {
                 ),
         )
         .child(
-            text("Updater checks stay Later.")
+            Button::new("Check for updates")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| st.check_for_updates())
+                .build(k)
+                .key("sync-check-updates-now"),
+        )
+        .child(
+            text("Looks up the latest GitHub Release. Download and install stay Later.")
                 .font(FONT_HINT)
                 .color(k.c.text_muted),
         )
@@ -1843,6 +1844,14 @@ fn toggle(
             toggle(st);
             st.persist_settings();
         })
+        .build(k)
+        .key(key)
+}
+
+fn unavailable_toggle(k: &Kit, label: &str, checked: bool, key: &'static str) -> El {
+    Switch::new(checked)
+        .label(format!("{label} (not available in the Rune build)"))
+        .disabled(true)
         .build(k)
         .key(key)
 }

@@ -59,6 +59,12 @@ pub fn catalog(s: &State) -> Vec<PaletteItem> {
             PaletteAction::OpenSettings,
         ),
         item(
+            "cmd:check-updates",
+            "Check for updates",
+            hotkey_hint(s, "check-updates", "Ctrl+Shift+U"),
+            PaletteAction::CheckUpdates,
+        ),
+        item(
             "cmd:find",
             "Find in terminal…",
             hotkey_hint(s, "find", "Ctrl+Shift+F"),

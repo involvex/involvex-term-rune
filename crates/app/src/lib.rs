@@ -5,7 +5,9 @@ mod shell;
 pub mod ssh_ui;
 pub mod sync_ui;
 mod ui;
+mod updates_ui;
 mod view;
+mod window_geom;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -132,6 +134,7 @@ pub enum PaletteAction {
     OpenSshConnect,
     OpenSftpExplorer,
     ConnectSsh(String),
+    CheckUpdates,
 }
 
 pub struct SnippetEdit {
@@ -540,6 +543,7 @@ pub struct State {
     pub clipboard_ring: Vec<String>,
     pub ssh: ssh_ui::SshUiState,
     pub sync: sync_ui::SyncUiState,
+    pub updates: updates_ui::UpdateUiState,
     bootstrapped: bool,
     status_tick: f64,
     pub pane_revision: u64,
@@ -555,6 +559,8 @@ pub struct State {
     pub pane_focus_pending: bool,
     pub pending_close_tab: Option<usize>,
     pub(crate) window_fitted: bool,
+    pub(crate) geometry_dirty: bool,
+    pub(crate) geometry_dirty_at: Option<f64>,
     pending_cli: Vec<CliCommand>,
     pub(crate) instance_focus: bool,
     pub quake_open: bool,
@@ -693,6 +699,7 @@ impl Default for State {
             clipboard_ring,
             ssh: ssh_ui::SshUiState::load(),
             sync: sync_ui::SyncUiState::load(),
+            updates: updates_ui::UpdateUiState::new(),
             bootstrapped: false,
             status_tick: -1.0,
             pane_revision: 0,
@@ -707,6 +714,8 @@ impl Default for State {
             pane_focus_pending: true,
             pending_close_tab: None,
             window_fitted: false,
+            geometry_dirty: false,
+            geometry_dirty_at: None,
             pending_cli: Vec::new(),
             instance_focus: false,
             quake_open: false,
@@ -789,6 +798,8 @@ impl State {
         self.request_status_refresh(true);
         #[cfg(not(test))]
         self.start_startup_pull();
+        #[cfg(not(test))]
+        self.start_startup_update_check();
     }
 
     pub fn apply_hub_profiles(&self) {
@@ -1134,6 +1145,7 @@ impl State {
             PaletteAction::OpenSshConnect => self.open_connect_dialog(),
             PaletteAction::OpenSftpExplorer => self.open_explorer(),
             PaletteAction::ConnectSsh(id) => self.connect_saved_ssh(&id),
+            PaletteAction::CheckUpdates => self.check_for_updates(),
             PaletteAction::OpenSnippets => self.open_snippet_editor(),
             PaletteAction::OpenCode => self.launch_opencode(None),
             PaletteAction::ContinueOpenCode(id) => self.launch_opencode(id.as_deref()),
@@ -2156,37 +2168,15 @@ fn setup_state(s: &mut State, waker: Waker) {
     set_instance_waker(waker);
 }
 
-fn fit_window_to_work_area(s: &mut State, tx: &mut Tx) {
-    if s.window_fitted {
-        return;
-    }
-    let displays = rune::displays();
-    let Some(display) = displays
-        .iter()
-        .find(|d| d.primary)
-        .or_else(|| displays.first())
-    else {
-        return;
-    };
-    let scale = if display.scale.is_finite() && display.scale > 0.0 {
-        display.scale as f32
-    } else {
-        1.0
-    };
-    let ((wx, wy), (ww, wh)) = display.work_area();
-    let max_w = (ww as f32 / scale).max(640.0);
-    let max_h = (wh as f32 / scale).max(400.0);
-    let w = s.settings.window.width.clamp(640.0, 4000.0).min(max_w);
-    let h = s.settings.window.height.clamp(400.0, 3000.0).min(max_h);
-    let x = wx as f32 / scale;
-    let y = wy as f32 / scale;
-    tx.set_window_frame([x, y, w, h]);
-    s.window_fitted = true;
-}
-
 fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
-    fit_window_to_work_area(s, tx);
+    crate::window_geom::restore_or_fallback(s, tx);
+    if crate::window_geom::flush_geometry(s, t) {
+        changed = true;
+    }
+    if s.geometry_dirty {
+        tx.wake_after(Duration::from_millis(50));
+    }
     if !s.bootstrapped {
         s.ensure_shells();
         changed = true;
@@ -2210,6 +2200,12 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     if s.sync.has_active_work() {
+        tx.wake_after(Duration::from_millis(50));
+    }
+    if s.poll_updates() {
+        changed = true;
+    }
+    if s.updates.has_active_work() {
         tx.wake_after(Duration::from_millis(50));
     }
     if instance_listening() {
@@ -2310,7 +2306,10 @@ pub fn run_desktop() {
     app.on_ready(crate::shell::on_ready)
         .on_close_request(crate::shell::on_close_request)
         .on_focus(crate::shell::on_focus)
+        .on_placement(crate::window_geom::on_placement)
+        .on_displays(crate::window_geom::on_displays)
         .on_quit(|s, _tx| {
+            crate::window_geom::persist_geometry_now(s);
             s.persist_session();
         })
         .run();
@@ -2558,6 +2557,48 @@ mod tests {
             assert!(rt.find("sync-pull").is_some());
             assert!(rt.find("sync-unlink").is_some());
         }
+        assert!(rt.find("sync-check-updates-now").is_some());
+    }
+
+    #[test]
+    fn window_settings_marks_unavailable_rune_features() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        state.settings_section = SettingsSection::Window;
+        state.open_settings();
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("window-acrylic").is_some());
+        assert!(rt.find("check-updates-now").is_some());
+        state = rt.state;
+        state.settings_section = SettingsSection::Terminal;
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("webgl").is_some());
+        state = rt.state;
+        state.settings_section = SettingsSection::Plugins;
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("plugins-enabled").is_some());
+    }
+
+    #[test]
+    fn update_banner_renders_when_newer_release_is_known() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        state.updates.banner = Some(crate::updates_ui::UpdateBanner {
+            tag: "v0.2.0".into(),
+            html_url: "https://github.com/involvex/involvex-term-rune/releases/tag/v0.2.0".into(),
+        });
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("update-banner").is_some());
+        assert!(rt.find("update-open").is_some());
+        assert!(rt.find("update-dismiss").is_some());
     }
 
     #[test]

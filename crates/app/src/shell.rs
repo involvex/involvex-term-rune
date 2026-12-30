@@ -69,6 +69,10 @@ fn handle() -> Option<AppHandle<State>> {
     runtime().lock().handle.clone()
 }
 
+pub fn app_handle() -> Option<AppHandle<State>> {
+    handle()
+}
+
 pub fn close_hides_to_tray(tray_enabled: bool, close_to_tray: bool) -> bool {
     tray_enabled && close_to_tray
 }

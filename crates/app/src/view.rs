@@ -1,7 +1,9 @@
 //! Hot-patchable shell. Prefer editing function bodies under `rune dev`.
 
-use rune::{Cx, El, Key, KeyEvent, Tx, col, el, row};
+use rune::{Cx, El, Key, KeyEvent, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog};
+
+const FONT_BANNER: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
 
 use crate::State;
 use crate::ui::{find, footer, grid, palette, settings, sftp, ssh_connect, tabs};
@@ -60,6 +62,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
     let tabbar = tabs::tab_bar(k, s);
     let hairline = tabs::hairline(k.c.border_muted);
+    let update_banner = update_banner(s, k);
     let find_bar = find::mount(s, k);
 
     let workspace = if let Some(tab) = s.tabs.get(s.active_tab) {
@@ -92,6 +95,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(tabbar)
         .child(hairline);
 
+    let body = if let Some(banner) = update_banner {
+        body.child(banner).child(tabs::hairline(k.c.border_muted))
+    } else {
+        body
+    };
+
     let body = if let Some(bar) = find_bar {
         body.child(bar)
             .child(tabs::hairline(k.c.border_muted))
@@ -117,6 +126,43 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             grid::paste_into(st, &id, text);
         }
     })
+}
+
+fn update_banner(s: &State, k: &rune_kit::Kit) -> Option<El> {
+    let banner = s.updates.banner.as_ref()?;
+    let url = banner.html_url.clone();
+    Some(
+        row()
+            .key("update-banner")
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .px(8.0)
+            .py(6.0)
+            .fill(k.c.layer_01)
+            .child(
+                text(format!("Involvex Term {} is available", banner.tag))
+                    .font(FONT_BANNER)
+                    .color(k.c.text_base)
+                    .grow(1.0),
+            )
+            .child(
+                Button::new("Open release")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |_st: &mut State, tx: &mut Tx| {
+                        let _ = tx.open_url(&url);
+                    })
+                    .build(k)
+                    .key("update-open"),
+            )
+            .child(
+                Button::new("Dismiss")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|st: &mut State| st.dismiss_update_banner())
+                    .build(k)
+                    .key("update-dismiss"),
+            ),
+    )
 }
 
 fn global_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {

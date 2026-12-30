@@ -40,7 +40,7 @@ jobs:
         run: cargo clippy --workspace --locked -- -D warnings
 
       - name: Test
-        run: cargo test -p term -p session -p app --locked
+        run: cargo test -p ssh -p term -p session -p app --locked
 
   test-windows:
     name: Build, clippy, test (Windows)
@@ -68,7 +68,7 @@ jobs:
         run: cargo clippy --workspace --locked -- -D warnings
 
       - name: Test
-        run: cargo test -p term -p session -p app --locked
+        run: cargo test -p ssh -p term -p session -p app --locked
 
   installer-windows:
     name: Build Windows installer

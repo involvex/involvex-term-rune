@@ -60,6 +60,7 @@
 - SSH/SFTP client is wired: PuTTY-like connect dialog (`Ctrl+Shift+S`), saved sessions, host-key TOFU prompts, two-pane SFTP explorer (`Ctrl+Shift+E` or pane menu on SSH panes), `ssh://`/`sftp://` confirm-then-open via single-instance forwarding, and the Settings → SSH registration toggle. The installer does not write scheme keys — the toggle still self-registers HKCU (Windows) / XDG `.desktop` (Linux).
 - Snapshot/mutex decoupling is wired: pane output marks the VTE dirty, and the UI reads a published `Arc` snapshot refreshed at most once per poll.
 - SGR attributes, OSC 0/2 titles, and BEL tab badges are wired. Pinned Rune rev `080b6271` exposes `TextDecoration`, `TextStyle` weight/italic, and `Tx::set_title`. The optional `speech` feature exists (`rune-speech`) but this app does not enable it.
+- Window geometry persistence and check-only GitHub Release updates are wired. Acrylic/Mica, plugin loader, WebGL, and updater download/install stay unavailable in the Rune build; their settings keys still round-trip.
 
 ## Learned preferences
 
@@ -75,5 +76,5 @@
 - Quitting the app drops `TermHub`, which kills ConPTY children, joins reader threads, and waits. Hiding to tray or quake keeps the hub alive.
 - Shared Electron settings include `terminal.profiles`, `hotkeys`, `window`, `tray`, `quake`, `plugins`, and `sync`; a Rune save must round-trip those keys. `window.explorerContextMenu` is a Rune extra (Electron uses the registry as source of truth). Gist sync state is `~/.involvex-term/sync.json`; the OAuth token never goes into `settings.json` or the gist file `involvex-term-settings.json`.
 - Explorer context menu is Windows-only: Settings → Window writes the same HKCU `InvolvexTerm` verbs as Electron (`Directory`, `Directory\Background`, `Drive`) with `"<exe>" nt -d "%V"`. Uninstall/toggle deletes only those three keys. Drive stays classic — the Win11 schema has no Drive ItemType.
-- Window size on launch comes from `settings.window.width` / `height`.
+- Window geometry on launch restores `settings.window.x` / `y` / width / height / maximized when the origin is known; unset `x` / `y` still falls back to the primary work area. Placement is saved debounced from Rune `on_placement` and re-clamped when a monitor disappears.
 - Installers: per-user Inno to `%LOCALAPPDATA%\Programs\Involvex Term`. Sparse identity `dev.involvex.term.explorer` / Publisher `CN=involvex` / CLSID `A1B2C3D4-E5F6-7890-ABCD-EF1234567890` match Electron so the last external-location registration wins. Unsigned unless `INVOLVEX_SIGN_PFX` is set; unsigned sparse sideload needs Developer Mode. Build with `scripts/build-installer.ps1`.

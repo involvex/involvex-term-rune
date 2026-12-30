@@ -93,7 +93,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "parking_lot",
  "rune",
@@ -573,7 +573,7 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "app",
  "rune",
@@ -3057,7 +3057,7 @@ dependencies = [
 
 [[package]]
 name = "session"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "parking_lot",
  "serde",
@@ -3223,7 +3223,7 @@ dependencies = [
 
 [[package]]
 name = "ssh"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "parking_lot",
  "rand",
@@ -3409,7 +3409,7 @@ dependencies = [
 
 [[package]]
 name = "term"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",

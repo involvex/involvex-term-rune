@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.1.1] - 2026-12-31
+
+### Features
+- feat(app): speak and play sound on background pane completion
+- feat(app): persist window geometry and check GitHub releases
+- feat(term): paint SGR attributes, OSC titles, and bell badges
+- feat(session): add GitHub gist settings sync
+- feat(app): polish pane labels, keyboard focus, and split resize
+- feat(session): add pane focus and split resize hotkey defaults
+- feat(packaging): add Win11 sparse Explorer package and Inno setup exe
+- feat(session): add Explorer context menu install toggle
+- feat(ssh): add native russh SSH/SFTP client with connect dialog, explorer, and URL schemes
+- feat(desktop): add tray hide and quake dropdown
+- feat(session): add clipboard history ring and paste-from-history
+- feat(app): add clipboard history and pane link actions
+- feat(desktop): make Rune a single instance for sp/nt argv
+
+### Fixes
+- fix(session): harden gist sync token handling
+- fix(ssh): satisfy clippy field-reassign lint in unix upload path
+- fix(session): authenticate Rune single-instance IPC
+- fix(term): narrow spawn fallback and prompt-gated clear
+- fix(term): close the Phase 1 Windows feel-gate
+
+### Performance
+- perf(term): coalesce pane snapshots during flood output
+
+### Docs
+- docs(roadmap): fill Now and extend Later with verified gaps
+- docs: mark pane a11y polish done and draft SHARE.md
+
+### Other
+- style: run cargo fmt over the SSH/SFTP changes
+
 ## [Unreleased]
 
 ### Features

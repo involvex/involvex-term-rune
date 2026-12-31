@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.1.2] - 2026-12-31
+
+### Features
+- feat(term): emit OSC 633 prompt marks from built-in shells
+- feat(term): add OSC 133/633 prompt marks with prev/next jump
+- feat(term): add opt-in OSC 52 clipboard with prompt-gated reads
+- feat(app): add optional tab color on the tab strip
+- feat(app): drag to reorder tabs on the tab strip
+- feat(app): confirm multi-line pastes and add terminal.pasteWarn
+- feat(app): unify chrome UI tokens and overflow
+- feat(app): add tab rename, pin, and move
+
+### Fixes
+- fix(app): isolate tab persistence tests from shared session.json
+
+### Docs
+- docs: record built-in prompt-mark emission
+- docs: reconcile tab color roadmap state
+- docs: record multi-line paste confirmation
+
+### Tests
+- test(app): keep prompt-mark jump scroll stable on Windows
+
 ## [0.1.1] - 2026-12-31
 
 ### Features

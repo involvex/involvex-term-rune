@@ -570,6 +570,8 @@ pub struct State {
     pub pane_pixels: std::collections::HashMap<String, (f32, f32)>,
     pub pane_focus_pending: bool,
     pub pending_close_tab: Option<usize>,
+    /// Multi-line paste waiting for confirm. `None` when no paste dialog is open.
+    pub pending_paste: Option<PendingPaste>,
     /// Tab index whose rename dialog is open. `None` when the dialog is closed.
     pub rename_tab: Option<usize>,
     pub edit_tab_title: TextEdit,
@@ -584,6 +586,12 @@ pub struct State {
     pub(crate) shell_show_pending: bool,
     #[cfg(test)]
     spawn_cli_panes: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingPaste {
+    pub pane_id: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone)]
@@ -732,6 +740,7 @@ impl Default for State {
             pane_pixels: std::collections::HashMap::new(),
             pane_focus_pending: true,
             pending_close_tab: None,
+            pending_paste: None,
             rename_tab: None,
             edit_tab_title: TextEdit::new(""),
             window_fitted: false,
@@ -1880,6 +1889,17 @@ impl State {
         }
     }
 
+    pub fn cancel_pending_paste(&mut self) {
+        self.pending_paste = None;
+    }
+
+    pub fn confirm_pending_paste(&mut self) {
+        let Some(pending) = self.pending_paste.take() else {
+            return;
+        };
+        crate::ui::grid::write_paste(self, &pending.pane_id, &pending.text);
+    }
+
     fn force_close_tab(&mut self, index: usize) {
         if self.tabs.len() <= 1 {
             return;
@@ -2708,6 +2728,7 @@ mod tests {
         assert!(rt.find("add-snippet").is_some());
         assert!(rt.find("snippet-list").is_some());
         assert!(rt.find("copy-on-select").is_some());
+        assert!(rt.find("paste-warn").is_some());
         assert!(rt.find("cursor-blink").is_some());
         assert!(rt.find("confirm-close").is_some());
         assert!(rt.find("settings-nav-terminal").is_some());
@@ -2891,6 +2912,128 @@ mod tests {
         let pane_id = state.focused_pane_id().expect("focused pane");
         crate::ui::grid::paste_into(&mut state, &pane_id, "pasted clip");
         assert_eq!(state.clipboard_ring, vec!["pasted clip"]);
+    }
+
+    fn paste_test_state() -> State {
+        let mut state = State {
+            bootstrapped: false,
+            clipboard_ring: Vec::new(),
+            spawn_cli_panes: true,
+            ..State::default()
+        };
+        state.settings.terminal.clipboard_persist = false;
+        state.ensure_shells();
+        state
+    }
+
+    #[test]
+    fn paste_gate_treats_trailing_newline_as_single_line() {
+        assert!(!crate::ui::grid::paste_has_interior_newlines("echo hi"));
+        assert!(!crate::ui::grid::paste_has_interior_newlines("echo hi\n"));
+        assert!(crate::ui::grid::paste_has_interior_newlines(
+            "echo hi\necho there"
+        ));
+        assert!(crate::ui::grid::paste_has_interior_newlines(
+            "echo hi\r\necho there"
+        ));
+        assert!(!crate::ui::grid::paste_needs_confirm(
+            "echo hi\n",
+            false,
+            false
+        ));
+        assert!(crate::ui::grid::paste_needs_confirm(
+            "echo hi\necho there",
+            false,
+            false
+        ));
+        assert!(!crate::ui::grid::paste_needs_confirm(
+            "echo hi\necho there",
+            true,
+            false
+        ));
+        assert!(crate::ui::grid::paste_needs_confirm(
+            "echo hi\necho there",
+            true,
+            true
+        ));
+    }
+
+    #[test]
+    fn multiline_paste_without_bracketed_mode_asks_first() {
+        let mut state = paste_test_state();
+        let pane_id = state.focused_pane_id().expect("focused pane");
+        crate::ui::grid::paste_into(&mut state, &pane_id, "echo one\necho two");
+        let pending = state.pending_paste.as_ref().expect("confirm dialog");
+        assert_eq!(pending.pane_id, pane_id);
+        assert_eq!(pending.text, "echo one\necho two");
+        assert!(state.clipboard_ring.is_empty());
+
+        crate::ui::grid::paste_into(&mut state, &pane_id, "should not overwrite");
+        assert_eq!(
+            state.pending_paste.as_ref().map(|p| p.text.as_str()),
+            Some("echo one\necho two")
+        );
+
+        state.cancel_pending_paste();
+        assert!(state.pending_paste.is_none());
+        assert!(state.clipboard_ring.is_empty());
+    }
+
+    #[test]
+    fn confirming_multiline_paste_writes_and_records() {
+        let mut state = paste_test_state();
+        let pane_id = state.focused_pane_id().expect("focused pane");
+        crate::ui::grid::paste_into(&mut state, &pane_id, "echo one\r\necho two");
+        assert!(state.pending_paste.is_some());
+        state.confirm_pending_paste();
+        assert!(state.pending_paste.is_none());
+        assert_eq!(state.clipboard_ring, vec!["echo one\necho two"]);
+    }
+
+    #[test]
+    fn bracketed_multiline_paste_skips_prompt_unless_paste_warn() {
+        let mut state = paste_test_state();
+        let pane_id = state.focused_pane_id().expect("focused pane");
+        let handle = state.hub.get(&pane_id).expect("pane");
+        handle.feed_output(b"\x1b[?2004h");
+        assert!(handle.bracketed_paste());
+        drop(handle);
+
+        crate::ui::grid::paste_into(&mut state, &pane_id, "echo one\necho two");
+        assert!(state.pending_paste.is_none());
+        assert_eq!(state.clipboard_ring, vec!["echo one\necho two"]);
+
+        state.settings.terminal.paste_warn = true;
+        crate::ui::grid::paste_into(&mut state, &pane_id, "echo three\necho four");
+        assert_eq!(
+            state.pending_paste.as_ref().map(|p| p.text.as_str()),
+            Some("echo three\necho four")
+        );
+        assert_eq!(state.clipboard_ring, vec!["echo one\necho two"]);
+        state.cancel_pending_paste();
+    }
+
+    #[test]
+    fn single_line_paste_never_opens_confirm() {
+        let mut state = paste_test_state();
+        state.settings.terminal.paste_warn = true;
+        let pane_id = state.focused_pane_id().expect("focused pane");
+        crate::ui::grid::paste_into(&mut state, &pane_id, "echo hi\n");
+        assert!(state.pending_paste.is_none());
+        assert_eq!(state.clipboard_ring, vec!["echo hi\n"]);
+    }
+
+    #[test]
+    fn paste_confirm_dialog_shows_preview() {
+        let mut state = paste_test_state();
+        let pane_id = state.focused_pane_id().expect("focused pane");
+        crate::ui::grid::paste_into(&mut state, &pane_id, "echo one\necho two");
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.state.pending_paste.is_some());
+        assert!(rt.find("confirm-paste-ok").is_some());
+        assert!(rt.find("confirm-paste-cancel").is_some());
+        assert!(rt.find("confirm-paste-preview").is_some());
     }
 
     #[test]

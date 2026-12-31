@@ -868,7 +868,41 @@ fn handle_drag(st: &mut State, pane_id: &str, drag: &Drag, tx: &mut Tx) {
     }
 }
 
+/// True when a paste would write more than one command line.
+pub(crate) fn paste_has_interior_newlines(text: &str) -> bool {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    body.contains('\n')
+}
+
+pub(crate) fn paste_needs_confirm(text: &str, bracketed: bool, paste_warn: bool) -> bool {
+    paste_has_interior_newlines(text) && (paste_warn || !bracketed)
+}
+
 pub(crate) fn paste_into(st: &mut State, pane_id: &str, text: &str) {
+    if st.pending_paste.is_some() {
+        return;
+    }
+    let plain = text.replace("\r\n", "\n").replace('\r', "\n");
+    let Some(handle) = st.hub.get(pane_id) else {
+        return;
+    };
+    let needs_confirm = paste_needs_confirm(
+        &plain,
+        handle.bracketed_paste(),
+        st.settings.terminal.paste_warn,
+    );
+    drop(handle);
+    if needs_confirm {
+        st.pending_paste = Some(crate::PendingPaste {
+            pane_id: pane_id.to_string(),
+            text: plain,
+        });
+        return;
+    }
+    write_paste(st, pane_id, &plain);
+}
+
+pub(crate) fn write_paste(st: &mut State, pane_id: &str, text: &str) {
     let plain = text.replace("\r\n", "\n").replace('\r', "\n");
     {
         let Some(handle) = st.hub.get(pane_id) else {

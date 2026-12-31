@@ -1,4 +1,4 @@
-use rune::{Color, Drag, El, Phase, Tx, row, text};
+use rune::{Color, Drag, El, Phase, Tx, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 use session::{TabState, tab_is_pinned};
 
@@ -111,6 +111,7 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
     let title = tab_title(s, index, tab, selected);
     let bell = s.tab_has_bell(index);
     let pinned = tab_is_pinned(tab);
+    let tab_color = tab.color.as_deref().and_then(session::parse_tab_color_hex);
     let close_idx = index;
     let rename_idx = index;
     let drag_idx = index;
@@ -124,6 +125,14 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
     }
     if bell {
         label.push_str(", bell");
+    }
+    if let Some(raw) = tab.color.as_deref().filter(|_| tab_color.is_some()) {
+        if let Some(name) = session::tab_color_name(raw) {
+            label.push_str(", ");
+            label.push_str(name);
+        } else {
+            label.push_str(", colored");
+        }
     }
     let mut chip = row()
         .key(format!("tab-{index}"))
@@ -160,6 +169,16 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
     }
     if bell {
         chip = chip.child(text("●").font(BODY).color(k.c.text_accent).label("Bell"));
+    }
+    if let Some(hex) = tab_color {
+        chip = chip.child(
+            el().key(format!("tab-color-{index}"))
+                .w(4.0)
+                .h(18.0)
+                .radius(2.0)
+                .fill(Color::srgb(hex))
+                .shrink(),
+        );
     }
     chip = chip.child(
         text(title)

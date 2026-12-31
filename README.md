@@ -30,6 +30,7 @@ Desktop-first MVP:
 - Bell badges: a background pane BEL marks its tab when Settings → Terminal completion toast is on; focusing the tab clears the badge
 - Completion speech and sound: Settings → Terminal can speak `{tab} finished` and play a local audio file when a background pane bells
 - Tab management: rename from the palette or by right-clicking a tab chip, Reset title, pin/unpin (pinned tabs cannot be closed), and move left/right (`Ctrl+Alt+Shift+Left` / `Ctrl+Alt+Shift+Right` or palette)
+- Tab color: the rename dialog (chip right-click or palette "Tab color…") offers preset swatches plus None. The chip shows a small accent bar, and the color is saved in `session.json`
 - Multi-line paste confirmation: a paste with more than one line asks first when the pane is not in bracketed-paste mode. Settings → Terminal → Warn before pasting multiple lines (`terminal.pasteWarn`) also prompts during bracketed paste. A single trailing newline stays a one-line paste so copy-and-run still works.
 - OSC 52 clipboard: Settings → Terminal → Allow programs to use the clipboard (`terminal.osc52`, off by default). When on, a program may write the clipboard (stores also enter clipboard history); every clipboard read asks first.
 

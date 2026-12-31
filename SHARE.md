@@ -5,6 +5,8 @@ People who copy from remote shells or Neovim and want the terminal to reach the 
 
 ## Announcement
 Involvex Term’s Rune desktop can now honor OSC 52 clipboard requests when Settings → Terminal → Allow programs to use the clipboard is on. The setting is off by default. When it is on, a program may write the clipboard (stores also enter clipboard history) and every clipboard read asks first. Deny or Escape sends nothing back. Repo: https://github.com/involvex/involvex-term-rune
+People who keep several shells open and want each tab to be easy to tell apart.
+
 
 ## Free channels (pick one)
 - GitHub README / Discussions / release notes

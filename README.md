@@ -33,6 +33,7 @@ Desktop-first MVP:
 - Tab color: the rename dialog (chip right-click or palette "Tab color…") offers preset swatches plus None. The chip shows a small accent bar, and the color is saved in `session.json`
 - Multi-line paste confirmation: a paste with more than one line asks first when the pane is not in bracketed-paste mode. Settings → Terminal → Warn before pasting multiple lines (`terminal.pasteWarn`) also prompts during bracketed paste. A single trailing newline stays a one-line paste so copy-and-run still works.
 - OSC 52 clipboard: Settings → Terminal → Allow programs to use the clipboard (`terminal.osc52`, off by default). When on, a program may write the clipboard (stores also enter clipboard history); every clipboard read asks first.
+- Prompt marks: built-in PowerShell, bash, zsh, and WSL profiles emit OSC 633 A/B/C/D (cmd emits A/B). `Ctrl+Shift+Up` / `Ctrl+Shift+Down` jump to the previous or next prompt; `Ctrl+Shift+M` plants a mark. Shells that omit OSC 633 `E` still fill recent commands from the typed line.
 
 Not yet: Store full-package MSIX, Node plugins, updater download/install.
 

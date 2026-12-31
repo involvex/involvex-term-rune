@@ -381,6 +381,58 @@ pub fn tab_is_pinned(tab: &TabState) -> bool {
     tab.pinned == Some(true)
 }
 
+/// Named preset tab colors. Stored as `#RRGGBB` so a shared `session.json`
+/// stays a plain hex string for the Electron app.
+pub const TAB_COLOR_PRESETS: &[(&str, &str)] = &[
+    ("Red", "#E06C75"),
+    ("Orange", "#D19A66"),
+    ("Yellow", "#E5C07B"),
+    ("Green", "#98C379"),
+    ("Cyan", "#56B6C2"),
+    ("Blue", "#61AFEF"),
+    ("Purple", "#C678DD"),
+];
+
+/// Accept a preset `#RRGGBB` (case-insensitive). Empty input clears the color.
+/// Non-preset values return `None` and must not be written.
+pub fn sanitize_tab_color(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let needle = trimmed.trim_start_matches('#');
+    if needle.len() != 6 || !needle.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let hex = format!("#{}", needle.to_ascii_uppercase());
+    TAB_COLOR_PRESETS
+        .iter()
+        .find(|(_, value)| value.eq_ignore_ascii_case(&hex))
+        .map(|(_, value)| (*value).to_string())
+}
+
+/// Parse a stored tab color for painting. Presets and any other `#RRGGBB` both
+/// paint; an unparseable value stays stored and renders as no tint.
+pub fn parse_tab_color_hex(raw: &str) -> Option<u32> {
+    let s = raw.trim().trim_start_matches('#');
+    if s.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(s, 16).ok()
+}
+
+/// Preset name for a stored color, used on the chip accessibility label.
+pub fn tab_color_name(raw: &str) -> Option<&'static str> {
+    let hex = format!(
+        "#{}",
+        raw.trim().trim_start_matches('#').to_ascii_uppercase()
+    );
+    TAB_COLOR_PRESETS
+        .iter()
+        .find(|(_, value)| *value == hex)
+        .map(|(name, _)| *name)
+}
+
 /// Longest custom tab title stored in `session.json`.
 pub const MAX_CUSTOM_TITLE_CHARS: usize = 128;
 
@@ -564,6 +616,41 @@ mod tests {
         let capped = sanitize_custom_title(&long).expect("capped");
         assert_eq!(capped.chars().count(), MAX_CUSTOM_TITLE_CHARS);
         assert_eq!(sanitize_custom_title("a\u{0007}b").as_deref(), Some("ab"));
+    }
+
+    #[test]
+    fn sanitize_tab_color_accepts_presets_and_clears() {
+        assert_eq!(
+            sanitize_tab_color("  #e06c75  ").as_deref(),
+            Some("#E06C75")
+        );
+        assert_eq!(sanitize_tab_color("61AFEF").as_deref(), Some("#61AFEF"));
+        assert_eq!(sanitize_tab_color(""), None);
+        assert_eq!(sanitize_tab_color("   "), None);
+        assert_eq!(sanitize_tab_color("#ABCDEF"), None);
+        assert_eq!(sanitize_tab_color("not-a-color"), None);
+        assert_eq!(parse_tab_color_hex("#abcdef"), Some(0xabcdef));
+        assert_eq!(parse_tab_color_hex("nope"), None);
+        assert_eq!(tab_color_name("#98c379"), Some("Green"));
+        assert_eq!(tab_color_name("#abcdef"), None);
+    }
+
+    #[test]
+    fn tab_color_round_trip_keeps_foreign_hex() {
+        let state = SessionState {
+            version: SESSION_SCHEMA_VERSION,
+            tabs: vec![TabState {
+                title: "Shell".into(),
+                custom_title: None,
+                pinned: None,
+                color: Some("#ABCDEF".into()),
+                root: PaneNode::leaf("p1"),
+            }],
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(json.contains("\"color\":\"#ABCDEF\""));
+        let back: SessionState = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.tabs[0].color.as_deref(), Some("#ABCDEF"));
     }
 
     #[test]

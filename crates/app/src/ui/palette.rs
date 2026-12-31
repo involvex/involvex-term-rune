@@ -54,6 +54,12 @@ pub fn catalog(s: &State) -> Vec<PaletteItem> {
             PaletteAction::ResetTabTitle,
         ),
         item(
+            "cmd:tab-color",
+            "Tab color…",
+            "tab",
+            PaletteAction::SetTabColor,
+        ),
+        item(
             "cmd:pin-tab",
             if s.tab_is_pinned(s.active_tab) {
                 "Unpin tab"

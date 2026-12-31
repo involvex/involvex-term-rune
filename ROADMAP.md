@@ -4,9 +4,8 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 ## Now
 
-1. Optional tab color (`color`) on the tab strip
-2. Prompt marks and jump to previous/next command: parse OSC 133 and 633 A/B/C/D in the OSC intercept; `mark-prompt`, `prev-mark`, `next-mark` jump and highlight; command text keeps feeding shell memory
-3. OSC 52 clipboard: opt-in `terminal.osc52` setting with a size cap; store respects the copy ring, read requires a prompt gate, and it is off by default; unknown-key preservation keeps `settings.json` safe for Electron
+1. Prompt marks and jump to previous/next command: parse OSC 133 and 633 A/B/C/D in the OSC intercept; `mark-prompt`, `prev-mark`, `next-mark` jump and highlight; command text keeps feeding shell memory
+2. OSC 52 clipboard: opt-in `terminal.osc52` setting with a size cap; store respects the copy ring, read requires a prompt gate, and it is off by default; unknown-key preservation keeps `settings.json` safe for Electron
 
 ## Later
 
@@ -23,9 +22,10 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 ## Done
 
-- [x] Tab drag reorder: drag a tab chip across the strip; the landing chip shows an accent border; order persists in `session.json`. Optional tab color stays Now
+- [x] Optional tab color: preset swatches plus None in the rename dialog (chip right-click or palette "Tab color…"); `session.json` `color` stays a `#RRGGBB` string; the chip paints a small accent bar and names the color in its label. A foreign hex from Electron still paints and is kept on save
+- [x] Tab drag reorder: drag a tab chip across the strip; the landing chip shows an accent border; order persists in `session.json`
 - [x] Multi-line paste confirmation: a paste with interior line breaks asks first when bracketed paste is off, or whenever `terminal.pasteWarn` is on. Bracketed paste with the toggle off stays unchanged. A trailing newline alone does not prompt. Clipboard history records the paste only after it is written
-- [x] Tab management core: palette and chip right-click rename (`customTitle`), "Reset title", pin/unpin that blocks close, and move left/right with `Ctrl+Alt+Shift+Left` / `Ctrl+Alt+Shift+Right` plus palette. Optional tab color stays Now
+- [x] Tab management core: palette and chip right-click rename (`customTitle`), "Reset title", pin/unpin that blocks close, and move left/right with `Ctrl+Alt+Shift+Left` / `Ctrl+Alt+Shift+Right` plus palette
 - [x] Completion speech and sound: a background-pane BEL speaks `{tab} finished` when `terminal.completionSpeech` is on, and plays `terminal.completionSound` when the path is a supported audio file; badges stay independent
 - [x] Window geometry persistence: save and restore `window.x` / `window.y` / width / height / maximized from Rune placement events, debounced into `settings.json`; re-clamp to a visible work area on restore and when a monitor disappears; unset `x` / `y` keeps the work-area fallback
 - [x] Check for updates (check only): `Ctrl+Shift+U`, palette, and Settings query GitHub Releases `tag_name` and show a non-blocking banner/link when newer; startup honours `window.checkUpdatesOnStartup`; no download or install

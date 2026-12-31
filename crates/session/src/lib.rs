@@ -67,10 +67,11 @@ pub use palette::{
 };
 pub use panes::{
     MAX_CUSTOM_TITLE_CHARS, MAX_PANES_PER_TAB, MAX_TABS, MAX_TOTAL_PANES, PaneNode, Place,
-    SESSION_SCHEMA_VERSION, SessionState, SplitDir, TabState, can_add_pane, collect_leaves,
-    count_leaves, first_leaf_id, layout_panes, load_session, migrate_session, new_pane_id,
-    new_split_id, normalize_pane_tree, remove_leaf, sanitize_custom_title, save_session,
-    split_leaf, tab_is_pinned, total_panes, update_split_ratio,
+    SESSION_SCHEMA_VERSION, SessionState, SplitDir, TAB_COLOR_PRESETS, TabState, can_add_pane,
+    collect_leaves, count_leaves, first_leaf_id, layout_panes, load_session, migrate_session,
+    new_pane_id, new_split_id, normalize_pane_tree, parse_tab_color_hex, remove_leaf,
+    sanitize_custom_title, sanitize_tab_color, save_session, split_leaf, tab_color_name,
+    tab_is_pinned, total_panes, update_split_ratio,
 };
 pub use protocol::{REGISTERED_SCHEMES, is_registered, set_registered};
 pub use settings::{

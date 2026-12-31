@@ -1,10 +1,10 @@
-use rune::{El, TextStyle, row, spacer, text};
+use rune::{El, row, spacer, text};
 use rune_kit::{Button, Kit};
 
+use super::{CAPTION, FOOTER_H as FOOTER_HEIGHT, ROW_PX};
 use crate::State;
 
-const FONT_UI: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
-pub const FOOTER_H: f32 = 28.0;
+pub const FOOTER_H: f32 = FOOTER_HEIGHT;
 
 pub fn footer(k: &Kit, s: &State) -> El {
     let cwd = if s.status.cwd.is_empty() {
@@ -54,20 +54,41 @@ pub fn footer(k: &Kit, s: &State) -> El {
         s.settings.footer.modules_order.clone()
     };
 
-    let mut left = row().gap(12.0).center_y();
+    let mut left = row().gap(12.0).center_y().grow(1.0).shrink().min_w(0.0);
     let mut right = row().gap(12.0).center_y();
     let mut oc_on_right = false;
 
     for id in &order {
         match id.as_str() {
             "cwd" if s.settings.footer.show_cwd => {
-                left = left.child(text(shorten_cwd(&cwd)).font(FONT_UI).color(k.c.text_muted));
+                left = left.child(
+                    text(shorten_cwd(&cwd))
+                        .font(CAPTION)
+                        .color(k.c.text_muted)
+                        .min_w(0.0)
+                        .shrink()
+                        .truncate_middle(),
+                );
             }
             "git" if !git.is_empty() => {
-                left = left.child(text(git.clone()).font(FONT_UI).color(k.c.text_base));
+                left = left.child(
+                    text(git.clone())
+                        .font(CAPTION)
+                        .color(k.c.text_base)
+                        .min_w(0.0)
+                        .shrink()
+                        .truncate(),
+                );
             }
             "sys" if !sys.is_empty() => {
-                left = left.child(text(sys.clone()).font(FONT_UI).color(k.c.text_muted));
+                left = left.child(
+                    text(sys.clone())
+                        .font(CAPTION)
+                        .color(k.c.text_muted)
+                        .min_w(0.0)
+                        .shrink()
+                        .truncate(),
+                );
             }
             "opencode" if !oc.is_empty() => {
                 oc_on_right = true;
@@ -93,7 +114,7 @@ pub fn footer(k: &Kit, s: &State) -> El {
         .key("footer")
         .w_full()
         .h(FOOTER_H)
-        .px(10.0)
+        .px(ROW_PX + 2.0)
         .gap(12.0)
         .center_y()
         .fill(k.c.bg_deep)

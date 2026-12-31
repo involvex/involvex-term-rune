@@ -2539,6 +2539,29 @@ mod tests {
     }
 
     #[test]
+    fn palette_arrows_move_the_highlighted_row() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        state.open_palette();
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        rt.frame(0.05);
+        assert_eq!(rt.state.palette_index, 0);
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: Mods::NONE,
+        });
+        rt.frame(0.05);
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.palette_index, 1,
+            "Down in the palette query must move the highlight and keep it"
+        );
+    }
+
+    #[test]
     fn palette_dialog_opens() {
         let mut state = State {
             bootstrapped: true,

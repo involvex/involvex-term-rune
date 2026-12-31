@@ -55,6 +55,7 @@
 - Desktop launch uses `App::keep_running`. Close-to-tray and quake hide the window without dropping `TermHub`. Tray Quit (or close when tray is off / close-to-tray is off) drops the hub and reaps ConPTY children.
 - SSH panes (`crates/ssh` + `TermHub::spawn_ssh`) share the exact `PaneHandle` plumbing and the 24-live budget with local PTYs; their writer is an mpsc to the russh service thread, resize sends `window_change`, and kill disconnects instead of reaping ConPTY. Restored SSH leaves (`sshSessionId`) reconnect on launch and prompt for auth — passwords/passphrases are never stored.
 - `ssh://` / `sftp://` links never connect silently: they queue a confirm prompt in `State.ssh` (host key TOFU then applies as usual). Scheme registration is per-user only (HKCU / XDG `.desktop`); `is_registered()` compares the stored command with the current exe so a moved portable exe reads as stale in Settings → SSH.
+- Chrome type, spacing, selected-row fills, dialog widths, and terminal selection/cursor/scrollbar constants live in `crates/app/src/ui/mod.rs`. Dialog panels already clamp to the window minus the kit 16px layer margin; keep the existing fixed widths.
 
 ## Current work
 
@@ -64,6 +65,7 @@
 - SGR attributes, OSC 0/2 titles, and BEL tab badges are wired. Pinned Rune rev `080b6271` exposes `TextDecoration`, `TextStyle` weight/italic, and `Tx::set_title`. The app enables Rune `speech` and `audio-decode` so opt-in completion speech and sound can run.
 - Tab rename/reset, pin (blocks close), and move left/right are wired. Drag reorder and tab color stay open.
 - Window geometry persistence and check-only GitHub Release updates are wired. Acrylic/Mica, plugin loader, WebGL, and updater download/install stay unavailable in the Rune build; their settings keys still round-trip.
+- Chrome tokens live in `crates/app/src/ui/mod.rs`. Tab chips scroll horizontally when the strip overflows; long tab titles and footer CWD/git/sys text truncate. Dialogs keep their current sizes and rely on the pinned kit viewport clamp.
 
 ## Learned preferences
 

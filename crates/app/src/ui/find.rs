@@ -1,13 +1,12 @@
 //! Find-in-terminal bar (Ctrl+Shift+F), matching the Electron SearchBar.
 
-use rune::{El, Key, KeyEvent, TextStyle, Tx, row, text};
+use rune::{El, Key, KeyEvent, Tx, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 use session::collect_leaves;
 use term::{FindError, FindOpts, find_in_lines};
 
+use super::{CAPTION, FIND_BAR_H, ROW_PX};
 use crate::State;
-
-const FONT_COUNT: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneHit {
@@ -193,8 +192,8 @@ pub fn mount(s: &State, k: &Kit) -> Option<El> {
     let mut bar = row()
         .key("find-bar")
         .w_full()
-        .h(40.0)
-        .px(8.0)
+        .h(FIND_BAR_H)
+        .px(ROW_PX)
         .gap(6.0)
         .center_y()
         .fill(k.c.bg_deep)
@@ -206,7 +205,7 @@ pub fn mount(s: &State, k: &Kit) -> Option<El> {
     if !pane_counter.is_empty() {
         bar = bar.child(
             text(pane_counter)
-                .font(FONT_COUNT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("find-pane-count"),
         );
@@ -215,7 +214,7 @@ pub fn mount(s: &State, k: &Kit) -> Option<El> {
     bar = bar
         .child(
             text(counter)
-                .font(FONT_COUNT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("find-count"),
         )

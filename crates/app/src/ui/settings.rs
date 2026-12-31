@@ -1,19 +1,19 @@
 //! Settings dialog wired to `~/.involvex-term/settings.json`.
 
-use rune::{El, FileDialogOptions, ScrollSpec, TextEdit, TextStyle, Tx, col, row, text};
+use rune::{El, FileDialogOptions, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, ColorPicker, Dialog, Field, Hsv, Kit, NumberField, Select,
     SelectAppearance, SelectOption, ShortcutRecorder, Slider, Switch, TextInput,
 };
 
+use super::{
+    BODY_MEDIUM, CAPTION, DIALOG_H_SETTINGS, DIALOG_XL, NAV_W, RADIUS_ROW, ROW_PX, ROW_PY, SECTION,
+    SETTINGS_GAP, selected_fill,
+};
 use crate::hotkeys::{HOTKEY_ACTIONS, shortcut_to_electron};
 use crate::{
     ProfileEdit, QuickEdit, SettingsSection, State, list_plugin_candidates, theme_presets,
 };
-
-const FONT_SECTION: TextStyle = TextStyle::new(13.0, 600.0).lh(18.0);
-const FONT_HINT: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
-const FONT_NAV: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
 
 const PROFILE_KINDS: &[&str] = &["pwsh", "powershell", "cmd", "wsl", "custom"];
 const STARTUP_MODES: &[(&str, &str)] = &[
@@ -39,12 +39,20 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
         SettingsSection::Ssh => ssh_body(s, k),
     };
 
-    let mut nav = col().key("settings-nav").w(156.0).gap(4.0);
+    let mut nav = col()
+        .key("settings-nav")
+        .w(NAV_W)
+        .h_full()
+        .min_h(0.0)
+        .gap(4.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
     for section_id in SettingsSection::ALL {
         let selected = s.settings_section == section_id;
         nav = nav.child(
             text(section_id.label())
-                .font(FONT_NAV)
+                .font(BODY_MEDIUM)
                 .color(if selected {
                     k.c.text_base
                 } else {
@@ -65,14 +73,10 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     }
                 ))
                 .w_full()
-                .px(8.0)
-                .py(6.0)
-                .radius(6.0)
-                .fill(if selected {
-                    k.c.layer_01
-                } else {
-                    k.c.bg_base.alpha(0.0)
-                })
+                .px(ROW_PX)
+                .py(ROW_PY)
+                .radius(RADIUS_ROW)
+                .fill(selected_fill(k, selected, false))
                 .hit()
                 .on_press(move |st: &mut State| {
                     st.settings_section = section_id;
@@ -85,14 +89,14 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
         );
     }
 
-    let mut body = col().key("settings-body").w_full().gap(12.0);
+    let mut body = col().key("settings-body").w_full().gap(SETTINGS_GAP);
     if !s.settings_rejected.is_empty() {
         body = body.child(
             text(format!(
                 "Some settings.json values were reset: {}",
                 s.settings_rejected.join(", ")
             ))
-            .font(FONT_HINT)
+            .font(CAPTION)
             .color(k.c.text_muted)
             .key("settings-rejected"),
         );
@@ -100,7 +104,7 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.settings_note.is_empty() {
         body = body.child(
             text(s.settings_note.clone())
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("settings-note"),
         );
@@ -136,8 +140,8 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
     Dialog::new("settings", "Settings")
         .description("Shared with the Electron app at ~/.involvex-term/settings.json")
         .open(s.settings_open)
-        .width(860.0)
-        .height(640.0)
+        .width(DIALOG_XL)
+        .height(DIALOG_H_SETTINGS)
         .body_padded(true)
         .body_scrollable(false)
         .on_close(|st: &mut State| st.close_settings())
@@ -158,7 +162,7 @@ fn ssh_body(s: &State, k: &Kit) -> El {
     col()
         .key("settings-ssh")
         .w_full()
-        .gap(12.0)
+        .gap(SETTINGS_GAP)
         .child(section_title(k, "URL schemes"))
         .child(toggle(
             k,
@@ -184,7 +188,7 @@ fn ssh_body(s: &State, k: &Kit) -> El {
         ))
         .child(
             text(status.to_string())
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("ssh-register-status"),
         )
@@ -199,7 +203,7 @@ fn ssh_body(s: &State, k: &Kit) -> El {
         ))
         .child(
             text("Used when a quick-connect or ssh:// URL has no user@ part.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("ssh-default-user-hint"),
         )
@@ -239,7 +243,7 @@ fn appearance_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     col()
         .key("settings-appearance")
         .w_full()
-        .gap(12.0)
+        .gap(SETTINGS_GAP)
         .child(section_title(k, "Theme"))
         .child(labeled_select(
             k,
@@ -387,7 +391,7 @@ fn terminal_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut body = col()
         .key("settings-terminal")
         .w_full()
-        .gap(12.0)
+        .gap(SETTINGS_GAP)
         .child(section_title(k, "Startup"))
         .child(labeled_select(
             k,
@@ -417,7 +421,7 @@ fn terminal_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ))
         .child(
             text("Restore previous session still needs Tabs → Restore enabled.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted),
         )
         .child(section_title(k, "Tabs"))
@@ -573,7 +577,7 @@ fn terminal_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(section_title(k, "Shell profiles"))
         .child(
             text("Add custom shells or override built-in paths. Env lines are KEY=value.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted),
         );
 
@@ -594,7 +598,7 @@ fn terminal_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(section_title(k, "Per-project profiles"))
         .child(
             text("Longest matching path picks the profile for a new tab.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted),
         );
     for i in 0..s.project_edits.len() {
@@ -615,7 +619,7 @@ fn terminal_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(section_title(k, "Command snippets"))
         .child(
             text("Appear in the command palette as “Run: …”.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted),
         )
         .child(snippet_list(s, k))
@@ -629,7 +633,7 @@ fn terminal_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(section_title(k, "Quick command buttons"))
         .child(
             text("Compact buttons on the tab bar. Click writes the command into the focused pane.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted),
         );
     for i in 0..s.quick_edits.len() {
@@ -843,11 +847,11 @@ fn quick_row(s: &State, k: &Kit, i: usize) -> El {
 }
 
 fn snippet_list(s: &State, k: &Kit) -> El {
-    let mut list = col().key("snippet-list").w_full().gap(12.0);
+    let mut list = col().key("snippet-list").w_full().gap(SETTINGS_GAP);
     if s.snippet_edits.is_empty() {
         list = list.child(
             text("No snippets yet.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("snippet-empty"),
         );
@@ -926,11 +930,11 @@ fn hotkeys_body(s: &State, k: &Kit) -> El {
     let mut body = col()
         .key("settings-hotkeys")
         .w_full()
-        .gap(10.0)
+        .gap(SETTINGS_GAP)
         .child(section_title(k, "Hotkeys"))
         .child(
             text("Ctrl+L, Ctrl+G, Ctrl+P, and Tab stay with the shell. Palette remains Ctrl+Shift+P unless you remap it.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted),
         );
     for (id, label) in HOTKEY_ACTIONS {
@@ -992,7 +996,7 @@ fn status_body(s: &State, k: &Kit) -> El {
     let mut body = col()
         .key("settings-status")
         .w_full()
-        .gap(10.0)
+        .gap(SETTINGS_GAP)
         .child(section_title(k, "Footer status bar"))
         .child(toggle(
             k,
@@ -1074,7 +1078,7 @@ fn status_body(s: &State, k: &Kit) -> El {
                 .w_full()
                 .gap(8.0)
                 .center_y()
-                .child(text(label).font(FONT_HINT).color(k.c.text_muted).grow(1.0))
+                .child(text(label).font(CAPTION).color(k.c.text_muted).grow(1.0))
                 .child(
                     Button::new("Up")
                         .variant(ButtonVariant::Ghost)
@@ -1100,7 +1104,7 @@ fn window_body(s: &State, k: &Kit) -> El {
     col()
         .key("settings-window")
         .w_full()
-        .gap(10.0)
+        .gap(SETTINGS_GAP)
         .child(section_title(k, "Window & Tray"))
         .child(unavailable_toggle(
             k,
@@ -1190,7 +1194,7 @@ fn window_body(s: &State, k: &Kit) -> El {
         ))
         .child(
             text("Acrylic/Mica is not available in the Rune build. Update checks look up GitHub Releases only.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .wrap(),
         )
@@ -1252,7 +1256,7 @@ fn window_body(s: &State, k: &Kit) -> El {
         ))
         .child(
             text("Quake uses a global hotkey. Ctrl+` toggles the window while it is focused.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted),
         )
         .child(section_title(k, "Explorer"))
@@ -1263,7 +1267,7 @@ fn explorer_section(s: &State, k: &Kit) -> Vec<El> {
     if !session::explorer_menu_supported() {
         return vec![
             text("Explorer context menu install is available on Windows.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("explorer-unavailable"),
         ];
@@ -1300,11 +1304,11 @@ fn explorer_section(s: &State, k: &Kit) -> Vec<El> {
             "explorer-register",
         ),
         text(status.to_string())
-            .font(FONT_HINT)
+            .font(CAPTION)
             .color(k.c.text_muted)
             .key("explorer-register-status"),
         text("Classic menu under Show more options. Installed builds also get the Windows 11 top-level entry from the sparse package; the portable exe uses this classic menu.")
-            .font(FONT_HINT)
+            .font(CAPTION)
             .color(k.c.text_muted)
             .key("explorer-register-hint"),
     ]
@@ -1321,11 +1325,11 @@ fn agent_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut body = col()
         .key("settings-agent")
         .w_full()
-        .gap(12.0)
+        .gap(SETTINGS_GAP)
         .child(section_title(k, "Coding agent"))
         .child(
             text("The tab-bar button and the agent hotkey launch the active tool.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted),
         )
         .child(labeled_select(
@@ -1420,11 +1424,11 @@ fn plugins_body(s: &State, k: &Kit) -> El {
     let mut body = col()
         .key("settings-plugins")
         .w_full()
-        .gap(10.0)
+        .gap(SETTINGS_GAP)
         .child(section_title(k, "Local plugins"))
         .child(
             text("Plugin loader is not available in the Rune build. Enable and trusted names still persist in settings.json.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted),
         )
         .child(unavailable_toggle(
@@ -1437,14 +1441,14 @@ fn plugins_body(s: &State, k: &Kit) -> El {
     if found.is_empty() {
         body = body.child(
             text("No plugin folders with index.mjs under ~/.involvex-term/plugins.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted),
         );
     } else {
         for name in found {
             body = body.child(
                 text(format!("Found: {name}"))
-                    .font(FONT_HINT)
+                    .font(CAPTION)
                     .color(k.c.text_base),
             );
         }
@@ -1474,23 +1478,23 @@ fn sync_body(s: &State, k: &Kit) -> El {
     let mut body = col()
         .key("settings-sync")
         .w_full()
-        .gap(10.0)
+        .gap(SETTINGS_GAP)
         .child(section_title(k, "Gist sync"))
         .child(
             text("Syncs theme, hotkeys, snippets, and other portable prefs via a private gist.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("sync-hint"),
         )
         .child(
             text("Window size, start directory, custom shell paths, and clipboard history stay local unless you opt in below.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("sync-hint-local"),
         )
         .child(
             text(status_line)
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("sync-status"),
         );
@@ -1515,7 +1519,7 @@ fn sync_body(s: &State, k: &Kit) -> El {
     {
         body = body.child(
             text("Stored GitHub token was rejected — Unlink and Sign in again.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("sync-token-invalid"),
         );
@@ -1528,7 +1532,7 @@ fn sync_body(s: &State, k: &Kit) -> El {
     {
         body = body.child(
             text("Couldn't reach GitHub to check the token — Push will verify it anyway.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("sync-token-unknown"),
         );
@@ -1562,7 +1566,7 @@ fn sync_body(s: &State, k: &Kit) -> El {
         };
         body = body.child(
             text(format!("Enter code {code} at {uri}{waiting}"))
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_base)
                 .key("sync-device"),
         );
@@ -1571,7 +1575,7 @@ fn sync_body(s: &State, k: &Kit) -> El {
     if !s.sync.message.is_empty() {
         body = body.child(
             text(s.sync.message.clone())
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("sync-message"),
         );
@@ -1583,7 +1587,7 @@ fn sync_body(s: &State, k: &Kit) -> El {
                 "Remote updated: {}",
                 session::format_sync_time(Some(remote_at))
             ))
-            .font(FONT_HINT)
+            .font(CAPTION)
             .color(k.c.text_muted)
             .key("sync-overwrite-detail"),
         );
@@ -1749,7 +1753,7 @@ fn sync_body(s: &State, k: &Kit) -> El {
         )
         .child(
             text("Looks up the latest GitHub Release. Download and install stay Later.")
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted),
         )
 }
@@ -1793,9 +1797,7 @@ fn labeled_select(
 }
 
 fn section_title(k: &Kit, title: &str) -> El {
-    text(title.to_string())
-        .font(FONT_SECTION)
-        .color(k.c.text_base)
+    text(title.to_string()).font(SECTION).color(k.c.text_base)
 }
 
 fn labeled_input(
@@ -1849,11 +1851,22 @@ fn toggle(
 }
 
 fn unavailable_toggle(k: &Kit, label: &str, checked: bool, key: &'static str) -> El {
-    Switch::new(checked)
-        .label(format!("{label} (not available in the Rune build)"))
-        .disabled(true)
-        .build(k)
-        .key(key)
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(
+            Switch::new(checked)
+                .label(format!("{label} (not available in the Rune build)"))
+                .disabled(true)
+                .build(k)
+                .key(key),
+        )
+        .child(
+            text("This control is kept so settings.json stays compatible with Electron.")
+                .font(CAPTION)
+                .color(k.c.text_muted)
+                .key(format!("{key}-unavailable")),
+        )
 }
 
 fn snippet_name_mut(st: &mut State, i: usize) -> &mut rune::TextEdit {

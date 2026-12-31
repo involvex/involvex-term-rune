@@ -1,20 +1,13 @@
 //! Hot-patchable shell. Prefer editing function bodies under `rune dev`.
 
-use rune::{Cx, El, Key, KeyEvent, TextStyle, Tx, col, el, row, text};
+use rune::{Cx, El, Key, KeyEvent, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Field, Kit, TextInput};
 
-const FONT_BANNER: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
-
 use crate::State;
-use crate::ui::{find, footer, grid, palette, settings, sftp, ssh_connect, tabs};
-
-fn titlebar_h() -> f32 {
-    if cfg!(any(target_os = "macos", target_os = "windows")) {
-        28.0
-    } else {
-        0.0
-    }
-}
+use crate::ui::{
+    BODY_MEDIUM, DIALOG_SM, find, footer, grid, palette, settings, sftp, ssh_connect, tabs,
+    titlebar_h,
+};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
@@ -168,7 +161,7 @@ fn mount_rename_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     Dialog::new("rename-tab", "Rename tab")
         .description("Leave the title empty to restore the shell title.")
         .open(true)
-        .width(420.0)
+        .width(DIALOG_SM)
         .body_padded(true)
         .on_close(|st: &mut State| st.cancel_rename_tab())
         .child(body)
@@ -190,7 +183,7 @@ fn update_banner(s: &State, k: &rune_kit::Kit) -> Option<El> {
             .fill(k.c.layer_01)
             .child(
                 text(format!("Involvex Term {} is available", banner.tag))
-                    .font(FONT_BANNER)
+                    .font(BODY_MEDIUM)
                     .color(k.c.text_base)
                     .grow(1.0),
             )

@@ -1,28 +1,44 @@
-use rune::{Color, El, TextStyle, row, spacer, text};
+use rune::{Color, El, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 use session::{TabState, tab_is_pinned};
 
+use super::{
+    BODY, EMPHASIZED, RADIUS_ROW, ROW_PX, TAB_CHIP_H, TAB_CHIP_MAX_W, TAB_TITLE_MAX_W, TABBAR_H,
+    selected_fill,
+};
 use crate::State;
 
-const FONT_UI: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
-const FONT_UI_SEMIBOLD: TextStyle = TextStyle::new(12.0, 600.0).lh(16.0);
-pub const TABBAR_H: f32 = 50.0;
-
 pub fn tab_bar(k: &Kit, s: &State) -> El {
+    let mut chips = row().gap(4.0).center_y().h(TAB_CHIP_H);
+    for (i, tab) in s.tabs.iter().enumerate() {
+        chips = chips.child(tab_chip(k, tab, i, s.active_tab == i, s));
+    }
+
     let mut bar = row()
         .key("tabbar")
         .w_full()
         .h(TABBAR_H)
-        .px(8.0)
+        .px(ROW_PX)
         .gap(4.0)
         .center_y()
-        .fill(k.c.bg_deep);
-
-    for (i, tab) in s.tabs.iter().enumerate() {
-        bar = bar.child(tab_chip(k, tab, i, s.active_tab == i, s));
-    }
-
-    bar = bar.child(spacer());
+        .fill(k.c.bg_deep)
+        .child(
+            rune::el()
+                .key("tab-strip-slot")
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .h(TAB_CHIP_H)
+                .child(
+                    chips
+                        .key("tab-strip")
+                        .w_full()
+                        .h(TAB_CHIP_H)
+                        .scroll_x()
+                        .scroll_x_wheel(true)
+                        .scroll_edge_fade(12.0),
+                ),
+        );
     for (i, qc) in s.settings.terminal.quick_commands.iter().enumerate() {
         if qc.label.trim().is_empty() {
             continue;
@@ -91,11 +107,7 @@ pub fn tab_bar(k: &Kit, s: &State) -> El {
 }
 
 fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) -> El {
-    let bg = if selected {
-        k.c.layer_01
-    } else {
-        k.c.bg_base.alpha(0.0)
-    };
+    let bg = selected_fill(k, selected, false);
     let title = tab_title(s, index, tab, selected);
     let bell = s.tab_has_bell(index);
     let pinned = tab_is_pinned(tab);
@@ -110,12 +122,14 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
     }
     let mut chip = row()
         .key(format!("tab-{index}"))
-        .h(32.0)
+        .h(TAB_CHIP_H)
+        .max_w(TAB_CHIP_MAX_W)
         .px(10.0)
         .gap(6.0)
         .center_y()
-        .radius(6.0)
+        .radius(RADIUS_ROW)
         .fill(bg)
+        .hit()
         .label(label)
         .on_press(move |st: &mut State| {
             st.active_tab = index;
@@ -131,31 +145,31 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
             st.open_rename_tab(rename_idx);
         });
     if pinned {
-        chip = chip.child(
-            text("◆")
-                .font(FONT_UI)
-                .color(k.c.text_accent)
-                .label("Pinned"),
-        );
+        chip = chip.child(text("◆").font(BODY).color(k.c.text_accent).label("Pinned"));
     }
     if bell {
-        chip = chip.child(text("●").font(FONT_UI).color(k.c.text_accent).label("Bell"));
+        chip = chip.child(text("●").font(BODY).color(k.c.text_accent).label("Bell"));
     }
     chip = chip.child(
         text(title)
-            .font(if selected { FONT_UI_SEMIBOLD } else { FONT_UI })
+            .font(if selected { EMPHASIZED } else { BODY })
             .color(if selected {
                 k.c.text_base
             } else {
                 k.c.text_muted
-            }),
+            })
+            .max_w(TAB_TITLE_MAX_W)
+            .min_w(0.0)
+            .shrink()
+            .truncate(),
     );
     if !pinned {
         chip = chip.child(
             text("×")
-                .font(FONT_UI)
+                .font(BODY)
                 .color(k.c.text_muted)
                 .label("Close tab")
+                .hit()
                 .on_press(move |st: &mut State| st.close_tab(close_idx)),
         );
     }
@@ -177,5 +191,5 @@ fn tab_title(s: &State, index: usize, tab: &TabState, selected: bool) -> String 
 }
 
 pub fn hairline(c: Color) -> El {
-    rune::el().w_full().h(1.0).fill(c)
+    rune::el().w_full().h(super::HAIRLINE_H).fill(c)
 }

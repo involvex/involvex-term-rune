@@ -1,16 +1,16 @@
 //! PuTTY-like SSH connect dialog plus host-key / secret / URL prompts.
 
-use rune::{El, FileDialogOptions, TextEdit, TextStyle, Tx, col, row, text};
+use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, Dialog, Field, Kit, Select, SelectAppearance, SelectOption, TextInput,
 };
 
+use super::{
+    BODY, BODY_MEDIUM, CAPTION, DIALOG_H_SSH, DIALOG_KEYBOARD, DIALOG_LG, DIALOG_MD, DIALOG_SM,
+    RADIUS_ROW, ROW_PX, empty_caption, selected_fill,
+};
 use crate::State;
 use crate::ssh_ui::PendingPrompt;
-
-const FONT_BODY: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
-const FONT_HINT: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
-const FONT_ROW: TextStyle = TextStyle::new(12.0, 470.0).lh(16.0);
 
 const AUTH_KINDS: &[(&str, &str)] = &[
     ("password", "Password (prompted)"),
@@ -71,27 +71,18 @@ fn connect_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             col()
                 .key(format!("ssh-session-{}", sess.id))
                 .w_full()
-                .px(8.0)
+                .px(ROW_PX)
                 .py(5.0)
-                .radius(6.0)
-                .fill(if selected {
-                    k.c.layer_01
-                } else {
-                    k.c.bg_base.alpha(0.0)
-                })
+                .radius(RADIUS_ROW)
+                .fill(selected_fill(k, selected, false))
                 .hit()
                 .on_press(move |st: &mut State| st.select_ssh_session(&id))
-                .child(text(sess.title()).font(FONT_ROW).color(k.c.text_base))
-                .child(text(subtitle).font(FONT_HINT).color(k.c.text_muted)),
+                .child(text(sess.title()).font(BODY_MEDIUM).color(k.c.text_base))
+                .child(text(subtitle).font(CAPTION).color(k.c.text_muted)),
         );
     }
     if s.ssh.sessions.is_empty() {
-        list = list.child(
-            text("No saved sessions yet.")
-                .font(FONT_HINT)
-                .color(k.c.text_muted)
-                .key("ssh-no-sessions"),
-        );
+        list = list.child(empty_caption(k, "No saved sessions yet.").key("ssh-no-sessions"));
     }
 
     let auth_opts: Vec<SelectOption> = AUTH_KINDS
@@ -210,7 +201,7 @@ fn connect_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.ssh.note.is_empty() {
         right = right.child(
             text(s.ssh.note.clone())
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("ssh-note"),
         );
@@ -307,8 +298,8 @@ fn connect_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     Dialog::new("ssh-connect", "SSH connect")
         .description("Saved sessions live in ~/.involvex-term/ssh-sessions.json. Passwords are never stored.")
         .open(true)
-        .width(760.0)
-        .height(520.0)
+        .width(DIALOG_LG)
+        .height(DIALOG_H_SSH)
         .body_padded(true)
         .body_scrollable(false)
         .on_close(|st: &mut State| st.ssh.connect_open = false)
@@ -348,19 +339,19 @@ fn prompt_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .gap(8.0)
                 .child(
                     text(format!("Algorithm: {algorithm}"))
-                        .font(FONT_BODY)
+                        .font(BODY)
                         .color(k.c.text_base)
                         .key("ssh-hostkey-alg"),
                 )
                 .child(
                     text(format!("SHA256: {fingerprint}"))
-                        .font(FONT_BODY)
+                        .font(BODY)
                         .color(k.c.text_base)
                         .key("ssh-hostkey-fingerprint"),
                 )
                 .child(
                     text(desc.to_string())
-                        .font(FONT_HINT)
+                        .font(CAPTION)
                         .color(k.c.text_muted)
                         .key("ssh-hostkey-desc"),
                 );
@@ -384,7 +375,7 @@ fn prompt_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             Dialog::new("ssh-hostkey", title)
                 .description(desc)
                 .open(true)
-                .width(480.0)
+                .width(DIALOG_MD)
                 .body_padded(true)
                 .on_close(|st: &mut State| st.cancel_front_prompt())
                 .child(body)
@@ -402,7 +393,7 @@ fn prompt_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .gap(8.0)
                 .child(
                     text(label.clone())
-                        .font(FONT_BODY)
+                        .font(BODY)
                         .color(k.c.text_base)
                         .key("ssh-secret-label"),
                 )
@@ -439,7 +430,7 @@ fn prompt_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 );
             Dialog::new("ssh-secret", title)
                 .open(true)
-                .width(420.0)
+                .width(DIALOG_SM)
                 .body_padded(true)
                 .on_close(|st: &mut State| st.cancel_front_prompt())
                 .child(body)
@@ -456,7 +447,7 @@ fn prompt_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             if !name.is_empty() {
                 body = body.child(
                     text(name.clone())
-                        .font(FONT_BODY)
+                        .font(BODY)
                         .color(k.c.text_base)
                         .key("ssh-keyboard-name"),
                 );
@@ -464,7 +455,7 @@ fn prompt_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             if !instructions.is_empty() {
                 body = body.child(
                     text(instructions.clone())
-                        .font(FONT_HINT)
+                        .font(CAPTION)
                         .color(k.c.text_muted)
                         .key("ssh-keyboard-instructions"),
                 );
@@ -509,7 +500,7 @@ fn prompt_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 );
             Dialog::new("ssh-keyboard", "Authentication")
                 .open(true)
-                .width(440.0)
+                .width(DIALOG_KEYBOARD)
                 .body_padded(true)
                 .on_close(|st: &mut State| st.cancel_front_prompt())
                 .child(body)
@@ -533,7 +524,7 @@ fn prompt_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             );
             let body = col().key("ssh-url-body").w_full().gap(8.0).child(
                 text(summary)
-                    .font(FONT_BODY)
+                    .font(BODY)
                     .color(k.c.text_base)
                     .key("ssh-url-summary"),
             );
@@ -561,7 +552,7 @@ fn prompt_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             Dialog::new("ssh-url", "Open remote session?")
                 .description("Confirm the destination before connecting.")
                 .open(true)
-                .width(480.0)
+                .width(DIALOG_MD)
                 .body_padded(true)
                 .on_close(|st: &mut State| st.cancel_front_prompt())
                 .child(body)

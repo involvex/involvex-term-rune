@@ -112,6 +112,7 @@ pub enum PaletteAction {
     CloseTab,
     RenameTab,
     ResetTabTitle,
+    SetTabColor,
     TogglePinTab,
     MoveTabLeft,
     MoveTabRight,
@@ -577,6 +578,11 @@ pub struct State {
     /// Tab index whose rename dialog is open. `None` when the dialog is closed.
     pub rename_tab: Option<usize>,
     pub edit_tab_title: TextEdit,
+    /// Display title when the rename dialog opened. Confirm writes `customTitle`
+    /// only when the field differs, so a color-only save keeps the shell title.
+    pub rename_tab_opened_title: String,
+    /// Draft tab color while the rename dialog is open. `None` means no color.
+    pub edit_tab_color: Option<String>,
     pub(crate) window_fitted: bool,
     pub(crate) geometry_dirty: bool,
     pub(crate) geometry_dirty_at: Option<f64>,
@@ -777,6 +783,8 @@ impl Default for State {
             pending_paste: None,
             rename_tab: None,
             edit_tab_title: TextEdit::new(""),
+            rename_tab_opened_title: String::new(),
+            edit_tab_color: None,
             window_fitted: false,
             geometry_dirty: false,
             geometry_dirty_at: None,
@@ -1204,6 +1212,7 @@ impl State {
             PaletteAction::CloseTab => self.close_tab(self.active_tab),
             PaletteAction::RenameTab => self.open_rename_tab(self.active_tab),
             PaletteAction::ResetTabTitle => self.reset_tab_title(self.active_tab),
+            PaletteAction::SetTabColor => self.open_rename_tab(self.active_tab),
             PaletteAction::TogglePinTab => self.toggle_pin_tab(self.active_tab),
             PaletteAction::MoveTabLeft => self.move_tab(-1),
             PaletteAction::MoveTabRight => self.move_tab(1),
@@ -2165,14 +2174,19 @@ impl State {
             return;
         }
         let current = self.tab_display_title(index);
+        let color = self.tabs.get(index).and_then(|tab| tab.color.clone());
         self.select_tab(index);
-        self.edit_tab_title = TextEdit::new(current);
+        self.edit_tab_title = TextEdit::new(current.clone());
+        self.rename_tab_opened_title = current;
+        self.edit_tab_color = color;
         self.rename_tab = Some(index);
     }
 
     pub fn cancel_rename_tab(&mut self) {
         self.rename_tab = None;
         self.edit_tab_title = TextEdit::new("");
+        self.rename_tab_opened_title.clear();
+        self.edit_tab_color = None;
     }
 
     pub fn confirm_rename_tab(&mut self) {
@@ -2180,8 +2194,37 @@ impl State {
             return;
         };
         let title = self.edit_tab_title.text.clone();
+        let opened = self.rename_tab_opened_title.clone();
+        let color = self.edit_tab_color.clone();
         self.cancel_rename_tab();
-        self.set_tab_custom_title(index, &title);
+        if title.trim() != opened.trim() {
+            self.set_tab_custom_title(index, &title);
+        }
+        self.set_tab_color(index, color);
+    }
+
+    /// Select a preset color, or `None` to clear. Ignored when the rename dialog is closed.
+    pub fn set_rename_tab_color(&mut self, raw: Option<&str>) {
+        if self.rename_tab.is_none() {
+            return;
+        }
+        self.edit_tab_color = raw.and_then(session::sanitize_tab_color);
+    }
+
+    fn set_tab_color(&mut self, index: usize, raw: Option<String>) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        match raw.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            None => tab.color = None,
+            Some(value) => {
+                if let Some(preset) = session::sanitize_tab_color(value) {
+                    tab.color = Some(preset);
+                }
+                // Unparseable or foreign hex already on the tab stays untouched.
+            }
+        }
+        self.persist_session();
     }
 
     pub fn reset_tab_title(&mut self, index: usize) {
@@ -3405,6 +3448,48 @@ mod tests {
     }
 
     #[test]
+    fn tab_color_set_clear_and_foreign_hex_persist() {
+        let session = IsolatedSession::start();
+        let path = session.path();
+        let mut state = State::default();
+        isolate_tabs(&mut state, vec![tab("pwsh", "pane-a")], 0);
+
+        state.open_rename_tab(0);
+        state.set_rename_tab_color(Some("#e06c75"));
+        assert_eq!(state.edit_tab_color.as_deref(), Some("#E06C75"));
+        state.confirm_rename_tab();
+        assert!(
+            state.tabs[0].custom_title.is_none(),
+            "a color-only confirm must not freeze the shell title"
+        );
+        assert_eq!(state.tabs[0].color.as_deref(), Some("#E06C75"));
+        let loaded = session::load_session(&path);
+        assert_eq!(loaded.tabs[0].color.as_deref(), Some("#E06C75"));
+
+        state.open_rename_tab(0);
+        state.set_rename_tab_color(None);
+        state.confirm_rename_tab();
+        assert!(state.tabs[0].color.is_none());
+        let loaded = session::load_session(&path);
+        assert!(loaded.tabs[0].color.is_none());
+
+        state.tabs[0].color = Some("#ABCDEF".into());
+        state.persist_session();
+        state.open_rename_tab(0);
+        assert_eq!(state.edit_tab_color.as_deref(), Some("#ABCDEF"));
+        state.confirm_rename_tab();
+        assert_eq!(state.tabs[0].color.as_deref(), Some("#ABCDEF"));
+        let loaded = session::load_session(&path);
+        assert_eq!(loaded.tabs[0].color.as_deref(), Some("#ABCDEF"));
+
+        state.open_rename_tab(0);
+        state.set_rename_tab_color(Some("#nothex"));
+        assert!(state.edit_tab_color.is_none());
+        state.cancel_rename_tab();
+        assert_eq!(state.tabs[0].color.as_deref(), Some("#ABCDEF"));
+    }
+
+    #[test]
     fn pinned_tab_refuses_close_including_confirm_path() {
         let session = IsolatedSession::start();
         let path = session.path();
@@ -3674,6 +3759,7 @@ mod tests {
         for id in [
             "cmd:rename-tab",
             "cmd:reset-tab-title",
+            "cmd:tab-color",
             "cmd:pin-tab",
             "cmd:move-tab-left",
             "cmd:move-tab-right",
@@ -3699,6 +3785,30 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("rename-tab-input").is_some());
         assert!(rt.find("rename-tab-ok").is_some());
+        assert!(rt.find("tab-color-swatches").is_some());
+        assert!(rt.find("tab-color-none").is_some());
+        assert!(rt.find("tab-color-preset-red").is_some());
+    }
+
+    #[test]
+    fn colored_tab_chip_renders() {
+        let _session = IsolatedSession::start();
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        let mut colored = tab("pwsh", "pane-a");
+        colored.color = Some("#61AFEF".into());
+        isolate_tabs(&mut state, vec![colored], 0);
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("tab-0").is_some());
+        assert!(rt.find("tab-color-0").is_some());
+
+        rt.state.tabs[0].color = Some("nope".into());
+        rt.frame(0.0);
+        assert!(rt.find("tab-0").is_some());
+        assert!(rt.find("tab-color-0").is_none());
     }
 
     fn isolate_one_pane(state: &mut State, pane_id: &str) {

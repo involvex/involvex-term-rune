@@ -1,12 +1,12 @@
 //! Hot-patchable shell. Prefer editing function bodies under `rune dev`.
 
-use rune::{Cx, El, Key, KeyEvent, Tx, col, el, row, text};
+use rune::{Color, Cx, El, Key, KeyEvent, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Field, Kit, TextInput};
 
 use crate::State;
 use crate::ui::{
-    BODY_MEDIUM, DIALOG_SM, find, footer, grid, palette, settings, sftp, ssh_connect, tabs,
-    titlebar_h,
+    BODY, BODY_MEDIUM, CAPTION, DIALOG_SM, RADIUS_DENSE, find, footer, grid, palette, settings,
+    sftp, ssh_connect, tabs, titlebar_h,
 };
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -184,21 +184,27 @@ fn mount_paste_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
 }
 
 fn mount_rename_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
-    let body = col().key("rename-tab-body").w_full().gap(8.0).child(
-        Field::new()
-            .label("Tab title")
-            .control(
-                TextInput::new(&s.edit_tab_title)
-                    .label("Tab title")
-                    .width(None)
-                    .autofocus()
-                    .select_all_on_focus(true)
-                    .on_edit(|st: &mut State| &mut st.edit_tab_title)
-                    .build(k)
-                    .key("rename-tab-input"),
-            )
-            .build(k),
-    );
+    let body = col()
+        .key("rename-tab-body")
+        .w_full()
+        .gap(8.0)
+        .child(
+            Field::new()
+                .label("Tab title")
+                .control(
+                    TextInput::new(&s.edit_tab_title)
+                        .label("Tab title")
+                        .width(None)
+                        .autofocus()
+                        .select_all_on_focus(true)
+                        .on_edit(|st: &mut State| &mut st.edit_tab_title)
+                        .build(k)
+                        .key("rename-tab-input"),
+                )
+                .build(k),
+        )
+        .child(text("Tab color").font(CAPTION).color(k.c.text_muted))
+        .child(tab_color_swatches(s, k));
     let footer = row()
         .w_full()
         .gap(8.0)
@@ -217,7 +223,7 @@ fn mount_rename_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("rename-tab-ok"),
         );
     Dialog::new("rename-tab", "Rename tab")
-        .description("Leave the title empty to restore the shell title.")
+        .description("Leave the title empty to restore the shell title. Pick a color or None.")
         .open(true)
         .width(DIALOG_SM)
         .body_padded(true)
@@ -225,6 +231,63 @@ fn mount_rename_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(body)
         .footer(footer)
         .build(k, layer);
+}
+
+fn tab_color_swatches(s: &State, k: &Kit) -> El {
+    let selected = s.edit_tab_color.as_deref();
+    let none_selected = selected.is_none();
+    let mut swatches = row()
+        .key("tab-color-swatches")
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(
+            el().key("tab-color-none")
+                .w(22.0)
+                .h(22.0)
+                .radius(RADIUS_DENSE)
+                .fill(k.c.layer_02)
+                .border(
+                    if none_selected { 2.0 } else { 1.0 },
+                    if none_selected {
+                        k.c.text_accent
+                    } else {
+                        k.c.border_muted
+                    },
+                )
+                .center()
+                .child(text("–").font(BODY).color(k.c.text_base))
+                .hit()
+                .label("No tab color")
+                .on_press(|st: &mut State| st.set_rename_tab_color(None)),
+        );
+    for (name, hex) in session::TAB_COLOR_PRESETS {
+        let value = (*hex).to_string();
+        let painted = session::parse_tab_color_hex(hex).unwrap_or(0);
+        let is_selected = selected
+            .is_some_and(|current| session::sanitize_tab_color(current).as_deref() == Some(*hex));
+        let key = format!("tab-color-preset-{}", name.to_ascii_lowercase());
+        let label = format!("Tab color {name}");
+        swatches = swatches.child(
+            el().key(key)
+                .w(22.0)
+                .h(22.0)
+                .radius(RADIUS_DENSE)
+                .fill(Color::srgb(painted))
+                .border(
+                    if is_selected { 2.0 } else { 1.0 },
+                    if is_selected {
+                        k.c.text_accent
+                    } else {
+                        k.c.border_muted
+                    },
+                )
+                .hit()
+                .label(label)
+                .on_press(move |st: &mut State| st.set_rename_tab_color(Some(&value))),
+        );
+    }
+    swatches
 }
 
 fn update_banner(s: &State, k: &rune_kit::Kit) -> Option<El> {

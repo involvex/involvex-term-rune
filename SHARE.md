@@ -1,10 +1,10 @@
 # Share draft
 
 ## Audience
-People who keep several shells open and want to rearrange tabs by dragging them.
+People who keep several shells open and want each tab to be easy to tell apart.
 
 ## Announcement
-Involvex Term’s Rune desktop can now reorder tabs by dragging a chip on the tab strip. The landing chip shows an accent border while you drag, Escape cancels the drop, and the new order is saved in the session. Clicking a chip still selects it, and the close control does not start a drag. Optional tab color is still open. Repo: https://github.com/involvex/involvex-term-rune
+Involvex Term’s Rune desktop can now color-code tabs. Right-click a tab chip or choose Tab color from the command palette, then pick a preset swatch or None. The chip shows a small accent bar, and the color is saved in the session. Rename, pin, and drag reorder still work the same way. Repo: https://github.com/involvex/involvex-term-rune
 
 ## Free channels (pick one)
 - GitHub README / Discussions / release notes

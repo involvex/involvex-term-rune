@@ -37,6 +37,7 @@
 ## [Unreleased]
 
 ### Features
+- feat(app): add optional tab color on the tab strip
 - feat(app): confirm multi-line pastes and add terminal.pasteWarn
 - feat(app): unify chrome UI tokens and overflow
 - feat(app): add tab rename, pin, and move

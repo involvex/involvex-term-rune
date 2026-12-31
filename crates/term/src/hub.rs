@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::term::{Config as TermConfig, Term, TermMode};
+use alacritty_terminal::term::{ClipboardType, Config as TermConfig, Osc52, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use anyhow::{Context, Result, bail};
 use parking_lot::{Mutex, RwLock};
@@ -27,6 +27,11 @@ use crate::select::{CellPos, TermSelection, line_bounds, selected_text, view_sel
 
 /// Hard ceiling matching Electron MAX_LIVE_PTYS.
 pub const MAX_LIVE_PTYS: usize = 24;
+
+/// OSC 52 store/reply size cap, matching the clipboard-ring entry cap.
+pub const MAX_OSC52_BYTES: usize = 64 * 1024;
+
+const MAX_PENDING_CLIPBOARD_STORES: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PaneId(pub String);
@@ -78,6 +83,33 @@ impl PaneWriter {
     }
 }
 
+type ClipboardLoadFormat = Arc<dyn Fn(&str) -> String + Sync + Send + 'static>;
+
+fn pane_term_config(history: usize, osc52: bool) -> TermConfig {
+    TermConfig {
+        scrolling_history: history,
+        // App default is off. Alacritty's own default is OnlyCopy, so this
+        // helper is the only place panes pick a mode.
+        osc52: if osc52 {
+            Osc52::CopyPaste
+        } else {
+            Osc52::Disabled
+        },
+        ..TermConfig::default()
+    }
+}
+
+fn clip_osc52_reply(text: &str) -> &str {
+    if text.len() <= MAX_OSC52_BYTES {
+        return text;
+    }
+    let mut end = MAX_OSC52_BYTES;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 struct PaneInner {
     term: Term<EventProxy>,
     parser: Processor<StdSyncHandler>,
@@ -110,6 +142,15 @@ struct PaneInner {
     title: Option<String>,
     /// Sticky BEL until the UI takes it.
     bell: bool,
+    /// Scrollback used when rebuilding `TermConfig` for an OSC 52 toggle.
+    history: usize,
+    osc52: bool,
+    /// OSC 52 clipboard stores (`c` target) waiting for the UI.
+    pending_clipboard_stores: Vec<String>,
+    /// OSC 52 clipboard reads (`c` target) waiting for Allow/Deny.
+    pending_clipboard_loads: Vec<ClipboardLoadFormat>,
+    /// The read currently shown in the prompt. Formatter stays here until answer/drop.
+    claimed_clipboard_load: Option<ClipboardLoadFormat>,
     #[cfg(test)]
     extracts: u64,
 }
@@ -279,6 +320,77 @@ impl PaneHandle {
             std::mem::take(&mut g.pending_dirs),
             std::mem::take(&mut g.pending_commands),
         )
+    }
+
+    /// Drain OSC 52 clipboard stores for the `c` target. Oversize stores were
+    /// already dropped at event time.
+    pub fn drain_clipboard_stores(&self) -> Vec<String> {
+        let mut g = self.inner.lock();
+        g.drain_events();
+        std::mem::take(&mut g.pending_clipboard_stores)
+    }
+
+    /// Claim the oldest unclaimed OSC 52 read. Returns true when this pane now
+    /// holds a claimed read waiting for Allow or Deny.
+    pub fn take_clipboard_load(&self) -> bool {
+        let mut g = self.inner.lock();
+        g.drain_events();
+        if g.claimed_clipboard_load.is_some() || g.pending_clipboard_loads.is_empty() {
+            return false;
+        }
+        g.claimed_clipboard_load = Some(g.pending_clipboard_loads.remove(0));
+        true
+    }
+
+    /// True when a claimed or queued OSC 52 read is outstanding.
+    pub fn has_clipboard_load(&self) -> bool {
+        let mut g = self.inner.lock();
+        g.drain_events();
+        g.claimed_clipboard_load.is_some() || !g.pending_clipboard_loads.is_empty()
+    }
+
+    /// Drop unclaimed OSC 52 reads so a second request cannot stack a prompt.
+    pub fn discard_queued_clipboard_loads(&self) {
+        let mut g = self.inner.lock();
+        g.drain_events();
+        g.pending_clipboard_loads.clear();
+    }
+
+    /// Reply to the claimed OSC 52 read. Truncates to [`MAX_OSC52_BYTES`] on a
+    /// char boundary. No-ops when nothing is claimed or the pane is gone.
+    pub fn answer_clipboard_load(&self, text: &str) {
+        let formatted = {
+            let mut g = self.inner.lock();
+            let Some(format) = g.claimed_clipboard_load.take() else {
+                return;
+            };
+            format(clip_osc52_reply(text))
+        };
+        let mut g = self.inner.lock();
+        let _ = g.writer.write_all(formatted.as_bytes());
+    }
+
+    /// Deny the claimed OSC 52 read. The requester gets no reply bytes.
+    pub fn drop_clipboard_load(&self) {
+        let mut g = self.inner.lock();
+        g.drain_events();
+        g.claimed_clipboard_load = None;
+    }
+
+    pub fn set_osc52(&self, enabled: bool) {
+        let mut g = self.inner.lock();
+        if g.osc52 == enabled {
+            return;
+        }
+        g.osc52 = enabled;
+        let history = g.history;
+        g.term.set_options(pane_term_config(history, enabled));
+        if !enabled {
+            g.pending_clipboard_stores.clear();
+            g.pending_clipboard_loads.clear();
+            g.claimed_clipboard_load = None;
+        }
+        g.drain_events();
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
@@ -542,6 +654,18 @@ impl PaneInner {
                     self.mark_dirty();
                 }
                 Event::Bell => {}
+                Event::ClipboardStore(ClipboardType::Clipboard, text) => {
+                    if text.len() <= MAX_OSC52_BYTES {
+                        if self.pending_clipboard_stores.len() >= MAX_PENDING_CLIPBOARD_STORES {
+                            self.pending_clipboard_stores.remove(0);
+                        }
+                        self.pending_clipboard_stores.push(text);
+                    }
+                }
+                Event::ClipboardLoad(ClipboardType::Clipboard, format) => {
+                    self.pending_clipboard_loads.push(format);
+                }
+                Event::ClipboardStore(_, _) | Event::ClipboardLoad(_, _) => {}
                 _ => {}
             }
         }
@@ -606,6 +730,7 @@ pub struct TermHub {
     pty_system: Box<dyn PtySystem + Send>,
     scrollback: Mutex<usize>,
     theme: Mutex<ThemeColors>,
+    osc52: Mutex<bool>,
     waker: Arc<Mutex<Option<WakeFn>>>,
 }
 
@@ -627,7 +752,15 @@ impl TermHub {
             pty_system: native_pty_system(),
             scrollback: Mutex::new(5_000),
             theme: Mutex::new(ThemeColors::default()),
+            osc52: Mutex::new(false),
             waker: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn set_osc52(&self, enabled: bool) {
+        *self.osc52.lock() = enabled;
+        for pane in self.panes.lock().values() {
+            pane.set_osc52(enabled);
         }
     }
 
@@ -720,6 +853,7 @@ impl TermHub {
         let history = *self.scrollback.lock();
         let theme = *self.theme.lock();
         let extra_env = self.spawn_env.lock().clone();
+        let osc52 = *self.osc52.lock();
         let opts = SpawnOpts {
             cols: cols.max(1),
             rows: rows.max(1),
@@ -727,6 +861,7 @@ impl TermHub {
             theme,
             waker: self.waker.clone(),
             extra_env,
+            osc52,
         };
         let handle = match spawn_pane(
             self.pty_system.as_ref(),
@@ -796,13 +931,11 @@ impl TermHub {
         let rows = rows.max(1);
         let history = *self.scrollback.lock();
         let theme = *self.theme.lock();
+        let osc52 = *self.osc52.lock();
         let (event_tx, event_rx) = mpsc::channel();
         let proxy = EventProxy { tx: event_tx };
         let geom = TermGeom::new(cols as usize, rows as usize);
-        let config = TermConfig {
-            scrolling_history: history,
-            ..TermConfig::default()
-        };
+        let config = pane_term_config(history, osc52);
         let term = Term::new(config, &geom, proxy);
         let snapshot = Arc::new(extract_visible_with_theme(&term, 0, theme));
         let inner = Arc::new(Mutex::new(PaneInner {
@@ -829,6 +962,11 @@ impl TermHub {
             rows,
             title: None,
             bell: false,
+            history,
+            osc52,
+            pending_clipboard_stores: Vec::new(),
+            pending_clipboard_loads: Vec::new(),
+            claimed_clipboard_load: None,
             #[cfg(test)]
             extracts: 1,
         }));
@@ -877,6 +1015,7 @@ struct SpawnOpts {
     theme: ThemeColors,
     waker: Arc<Mutex<Option<WakeFn>>>,
     extra_env: Vec<(String, String)>,
+    osc52: bool,
 }
 
 fn spawn_pane(
@@ -893,6 +1032,7 @@ fn spawn_pane(
         theme,
         waker,
         extra_env,
+        osc52,
     } = opts;
     let pair = pty_system
         .openpty(PtySize {
@@ -928,10 +1068,7 @@ fn spawn_pane(
     let (event_tx, event_rx) = mpsc::channel();
     let proxy = EventProxy { tx: event_tx };
     let geom = TermGeom::new(cols as usize, rows as usize);
-    let config = TermConfig {
-        scrolling_history: history,
-        ..TermConfig::default()
-    };
+    let config = pane_term_config(history, osc52);
     let term = Term::new(config, &geom, proxy);
     let snapshot = Arc::new(extract_visible_with_theme(&term, 0, theme));
 
@@ -961,6 +1098,11 @@ fn spawn_pane(
         rows,
         title: None,
         bell: false,
+        history,
+        osc52,
+        pending_clipboard_stores: Vec::new(),
+        pending_clipboard_loads: Vec::new(),
+        claimed_clipboard_load: None,
         #[cfg(test)]
         extracts: 1,
     }));
@@ -1253,5 +1395,170 @@ mod tests {
         assert!(pane.take_bell(), "BEL must latch until taken");
         assert!(!pane.take_bell(), "second take should be clear");
         hub.kill("osc-bell");
+    }
+
+    fn b64(data: &[u8]) -> String {
+        const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        let mut i = 0;
+        while i < data.len() {
+            let b0 = data[i];
+            let b1 = if i + 1 < data.len() { data[i + 1] } else { 0 };
+            let b2 = if i + 2 < data.len() { data[i + 2] } else { 0 };
+            out.push(TABLE[(b0 >> 2) as usize] as char);
+            out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+            if i + 1 < data.len() {
+                out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+            } else {
+                out.push('=');
+            }
+            if i + 2 < data.len() {
+                out.push(TABLE[(b2 & 0x3f) as usize] as char);
+            } else {
+                out.push('=');
+            }
+            i += 3;
+        }
+        out
+    }
+
+    fn osc52_store(target: char, text: &str) -> Vec<u8> {
+        format!("\x1b]52;{target};{}\x07", b64(text.as_bytes())).into_bytes()
+    }
+
+    #[test]
+    fn osc52_store_surfaces_when_enabled() {
+        let hub = TermHub::new();
+        hub.set_osc52(true);
+        let pane = hub.spawn_test_shell("osc52-store").expect("spawn");
+        pane.feed_output(&osc52_store('c', "hello"));
+        assert_eq!(pane.drain_clipboard_stores(), vec!["hello".to_string()]);
+        assert!(pane.drain_clipboard_stores().is_empty());
+        hub.kill("osc52-store");
+    }
+
+    #[test]
+    fn osc52_events_ignored_when_disabled() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc52-off").expect("spawn");
+        pane.feed_output(&osc52_store('c', "secret"));
+        pane.feed_output(b"\x1b]52;c;?\x07");
+        assert!(pane.drain_clipboard_stores().is_empty());
+        assert!(!pane.take_clipboard_load());
+        hub.kill("osc52-off");
+    }
+
+    #[test]
+    fn osc52_selection_target_is_dropped() {
+        let hub = TermHub::new();
+        hub.set_osc52(true);
+        let pane = hub.spawn_test_shell("osc52-sel").expect("spawn");
+        pane.feed_output(&osc52_store('p', "primary"));
+        pane.feed_output(&osc52_store('s', "select"));
+        assert!(pane.drain_clipboard_stores().is_empty());
+        pane.feed_output(b"\x1b]52;p;?\x07");
+        assert!(!pane.take_clipboard_load());
+        hub.kill("osc52-sel");
+    }
+
+    #[test]
+    fn osc52_oversize_store_is_dropped() {
+        let hub = TermHub::new();
+        hub.set_osc52(true);
+        let pane = hub.spawn_test_shell("osc52-cap").expect("spawn");
+        let huge = "x".repeat(MAX_OSC52_BYTES + 1);
+        pane.feed_output(&osc52_store('c', &huge));
+        assert!(pane.drain_clipboard_stores().is_empty());
+        pane.feed_output(&osc52_store('c', "ok"));
+        assert_eq!(pane.drain_clipboard_stores(), vec!["ok".to_string()]);
+        hub.kill("osc52-cap");
+    }
+
+    #[test]
+    fn osc52_load_is_claimed_answered_or_dropped() {
+        let hub = TermHub::new();
+        hub.set_osc52(true);
+        let pane = hub.spawn_test_shell("osc52-load").expect("spawn");
+        pane.feed_output(b"\x1b]52;c;?\x07");
+        assert!(pane.take_clipboard_load(), "read query should queue a load");
+        assert!(
+            !pane.take_clipboard_load(),
+            "a claimed load must not be claimed again"
+        );
+        pane.answer_clipboard_load("clip");
+        pane.feed_output(b"\x1b]52;c;?\x07");
+        assert!(pane.take_clipboard_load());
+        pane.drop_clipboard_load();
+        pane.answer_clipboard_load("should-noop");
+        hub.kill("osc52-load");
+    }
+
+    #[test]
+    fn osc52_toggle_off_clears_pending_and_ignores_new() {
+        let hub = TermHub::new();
+        hub.set_osc52(true);
+        let pane = hub.spawn_test_shell("osc52-toggle").expect("spawn");
+        pane.feed_output(&osc52_store('c', "keep"));
+        hub.set_osc52(false);
+        assert!(pane.drain_clipboard_stores().is_empty());
+        pane.feed_output(&osc52_store('c', "later"));
+        assert!(pane.drain_clipboard_stores().is_empty());
+        hub.kill("osc52-toggle");
+    }
+
+    #[test]
+    fn osc52_pty_query_queues_load() {
+        let hub = TermHub::new();
+        hub.set_osc52(true);
+        let pane = hub.spawn_test_shell("osc52-pty-query").expect("spawn");
+        thread::sleep(Duration::from_millis(200));
+        #[cfg(windows)]
+        pane.write(
+            b"python -c \"import sys; sys.stdout.buffer.write(b'\\x1b]52;c;?\\x07'); sys.stdout.buffer.flush()\"\r",
+        )
+        .expect("write query");
+        #[cfg(not(windows))]
+        pane.write(b"printf '\\033]52;c;?\\007'\n")
+            .expect("write query");
+        let mut claimed = false;
+        for _ in 0..80 {
+            if pane.take_clipboard_load() {
+                claimed = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        hub.kill("osc52-pty-query");
+        assert!(
+            claimed,
+            "OSC 52 read query from the PTY child should queue a load"
+        );
+    }
+
+    #[test]
+    fn osc52_pty_store_surfaces() {
+        let hub = TermHub::new();
+        hub.set_osc52(true);
+        let pane = hub.spawn_test_shell("osc52-pty-store").expect("spawn");
+        thread::sleep(Duration::from_millis(200));
+        // hello -> aGVsbG8=
+        #[cfg(windows)]
+        pane.write(
+            b"python -c \"import sys; sys.stdout.buffer.write(b'\\x1b]52;c;aGVsbG8=\\x07'); sys.stdout.buffer.flush()\"\r",
+        )
+        .expect("write store");
+        #[cfg(not(windows))]
+        pane.write(b"printf '\\033]52;c;aGVsbG8=\\007'\n")
+            .expect("write store");
+        let mut stores = Vec::new();
+        for _ in 0..80 {
+            stores.extend(pane.drain_clipboard_stores());
+            if !stores.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        hub.kill("osc52-pty-store");
+        assert_eq!(stores, vec!["hello".to_string()]);
     }
 }

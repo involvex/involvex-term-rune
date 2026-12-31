@@ -251,6 +251,14 @@ New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 Copy-Item -LiteralPath $exeSrc -Destination (Join-Path $stageDir "involvex-term.exe") -Force
 Copy-Item -LiteralPath $dllSrc -Destination (Join-Path $stageDir "InvolvexTermExplorerCommand.dll") -Force
 Copy-Item -LiteralPath $msixSrc -Destination (Join-Path $stageDir "InvolvexTermExplorerCommand.msix") -Force
+$conptyDll = Join-Path $root "native\conpty\conpty.dll"
+$conptyHost = Join-Path $root "native\conpty\x64\OpenConsole.exe"
+if (-not (Test-Path -LiteralPath $conptyDll -PathType Leaf) -or -not (Test-Path -LiteralPath $conptyHost -PathType Leaf)) {
+    Write-Error "Missing native ConPTY files under native\conpty (conpty.dll and x64\OpenConsole.exe)."
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $stageDir "x64") | Out-Null
+Copy-Item -LiteralPath $conptyDll -Destination (Join-Path $stageDir "conpty.dll") -Force
+Copy-Item -LiteralPath $conptyHost -Destination (Join-Path $stageDir "x64\OpenConsole.exe") -Force
 
 $iscc = Find-Iscc
 $iss = Join-Path $root "installer\windows\involvex-term.iss"

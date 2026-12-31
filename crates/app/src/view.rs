@@ -52,6 +52,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.pending_paste.is_some() {
         mount_paste_dialog(s, k, &mut layer);
     }
+    if s.pending_osc52_read.is_some() {
+        mount_osc52_dialog(s, k, &mut layer);
+    }
 
     let title_strip = el()
         .key("titlebar")
@@ -117,6 +120,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             || st.find_open
             || st.rename_tab.is_some()
             || st.pending_paste.is_some()
+            || st.pending_osc52_read.is_some()
             || st.pending_close_tab.is_some()
             || st.ssh.connect_open
             || st.ssh.explorer.open
@@ -178,6 +182,47 @@ fn mount_paste_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .width(DIALOG_SM)
         .body_padded(true)
         .on_close(|st: &mut State| st.cancel_pending_paste())
+        .child(body)
+        .footer(footer)
+        .build(k, layer);
+}
+
+fn mount_osc52_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if s.pending_osc52_read.is_none() {
+        return;
+    }
+    let label = s.osc52_read_label();
+    let body = col().key("confirm-osc52-body").w_full().gap(8.0).child(
+        text("Nothing is sent until you allow this read.")
+            .font(BODY_MEDIUM)
+            .color(k.c.text_base)
+            .key("confirm-osc52-note"),
+    );
+    let footer = row()
+        .w_full()
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new("Deny")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| st.cancel_pending_osc52_read())
+                .build(k)
+                .key("confirm-osc52-deny"),
+        )
+        .child(
+            Button::new("Allow once")
+                .on_press(|st: &mut State, tx: &mut Tx| st.confirm_pending_osc52_read(tx))
+                .build(k)
+                .key("confirm-osc52-allow"),
+        );
+    Dialog::new("confirm-osc52", "Allow clipboard read?")
+        .description(format!(
+            "A program in {label} wants to read the clipboard and will receive its contents."
+        ))
+        .open(true)
+        .width(DIALOG_SM)
+        .body_padded(true)
+        .on_close(|st: &mut State| st.cancel_pending_osc52_read())
         .child(body)
         .footer(footer)
         .build(k, layer);
@@ -338,6 +383,10 @@ fn global_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if matches!(ev.key, Key::Escape) && s.pending_paste.is_some() {
         s.cancel_pending_paste();
+        return true;
+    }
+    if matches!(ev.key, Key::Escape) && s.pending_osc52_read.is_some() {
+        s.cancel_pending_osc52_read();
         return true;
     }
     if s.rename_tab.is_some() {

@@ -1685,6 +1685,7 @@ mod tests {
         let json = serde_json::to_value(&portable).unwrap();
         assert!(json["terminal"].get("startDir").is_none());
         assert!(json["terminal"].get("copyOnSelect").is_none());
+        assert!(json["terminal"].get("osc52").is_none());
         assert!(json["theme"].get("ligatures").is_none());
         assert!(json["window"].get("width").is_none());
         assert_eq!(portable.updated_at, 7);

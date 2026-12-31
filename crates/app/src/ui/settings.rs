@@ -511,6 +511,25 @@ fn terminal_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             },
             "paste-warn",
         ))
+        .child(toggle(
+            k,
+            "Allow programs to use the clipboard (OSC 52)",
+            s.settings.terminal.osc52,
+            |st| {
+                st.settings.terminal.osc52 = !st.settings.terminal.osc52;
+                st.hub.set_osc52(st.settings.terminal.osc52);
+                if !st.settings.terminal.osc52 {
+                    st.cancel_pending_osc52_read();
+                }
+            },
+            "osc52",
+        ))
+        .child(
+            text("Off by default. When on, a program may write the clipboard; every clipboard read still asks first.")
+                .font(CAPTION)
+                .color(k.c.text_muted)
+                .key("osc52-hint"),
+        )
         .child(
             Field::new()
                 .label("Scrollback lines")

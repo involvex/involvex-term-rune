@@ -33,7 +33,7 @@
 - Prefer `rune_theme_opencode::kit` semantic colors for chrome; terminal grid default cells follow `settings.theme.fg` / `bg` (fresh-install defaults fg `#06D700` / bg `#000000`; existing `settings.json` stays).
 - Pad with `Cx::safe_area()` and `Cx::keyboard_inset()`.
 - Never `pty.write` shell init into a live session — inject OSC hooks via spawn args.
-- Settings live at `~/.involvex-term/settings.json` (unknown keys preserved on write). Full original Electron schema plus Rune extras (`schemaVersion`, ligatures, copyOnSelect, cursorBlink, cursorColor). `schemaVersion` / session `version` 1; missing versions migrate on load. Settings is live-apply (no Save) across nine tabs (the eight Electron tabs plus SSH). `terminal.pasteWarn` (default false) asks before a multi-line paste even when the pane is in bracketed-paste mode.
+- Settings live at `~/.involvex-term/settings.json` (unknown keys preserved on write). Full original Electron schema plus Rune extras (`schemaVersion`, ligatures, copyOnSelect, cursorBlink, cursorColor). `schemaVersion` / session `version` 1; missing versions migrate on load. Settings is live-apply (no Save) across nine tabs (the eight Electron tabs plus SSH). `terminal.pasteWarn` (default false) asks before a multi-line paste even when the pane is in bracketed-paste mode. `terminal.osc52` (default false) lets programs store clipboard text via OSC 52; reads always prompt.
 
 ## Gotchas
 
@@ -51,6 +51,7 @@
 - Pane focus cycles with remappable `Ctrl+Alt+Right` / `Ctrl+Alt+Left`. Plain Ctrl+Arrow word-motion stays with the shell. Tab also stays with the shell, so the split divider is not in the Tab order; `Ctrl+Alt+=` / `Ctrl+Alt+-` grow and shrink the focused pane. Shift+F10 and the Menu key open the focused pane menu.
 - Tab rename, pin, move, and color: palette "Rename tab…" or right-click a tab chip; "Reset title" clears `customTitle`. The same dialog has preset color swatches plus None; palette "Tab color…" opens it too. Color is stored as `#RRGGBB` on `TabState.color`. Pin blocks close, including the confirm-close path. Move the active tab with remappable `Ctrl+Alt+Shift+Left` / `Ctrl+Alt+Shift+Right` or the palette. Drag a chip on the tab strip to reorder; the landing chip shows an accent border, and the new order persists. Presses on the close `×` do not start a drag.
 - Multi-line paste: `paste_into` asks first when the normalized text has an interior newline and either the pane is not in bracketed-paste mode or `terminal.pasteWarn` is on. A trailing newline alone is still a single-line paste. Cancel leaves the clipboard ring unchanged. Esc cancels `pending_paste`.
+- OSC 52: `terminal.osc52` is off by default and local-only (not in gist portable settings). When on, the VTE uses `CopyPaste` but the app still gates reads: every `c`-target read prompts (`pending_osc52_read`); Deny/Esc drops the formatter with no reply. Stores cap at 64 KiB and enter the copy ring like a manual copy. `p`/`s` selection targets are ignored. Alacritty's own OSC 52 default is OnlyCopy, so panes must set `Disabled` unless the setting is on. Inbox Windows ConPTY swallows OSC 52 queries, so Windows loads bundled `native/conpty` (`conpty.dll` + `x64/OpenConsole.exe`) via vendored `portable-pty`.
 - App tests that persist or reload `session.json` must call `IsolatedSession::start()` first. `cargo test` runs in parallel, and sharing `~/.involvex-term/session.json` makes persist/load assertions flake.
 - The Rune desktop is single-instance. A second `involvex-term` launch forwards argv over localhost (`rune-instance.lock` / `rune-instance.port` under `~/.involvex-term/`) and exits. The port file also holds a per-launch IPC token; the listener rejects argv without that token and caps each payload at 64 KiB. `sp` / `nt` apply after shells bootstrap. While the listener is up, `poll_state` arms a 50ms wake so a resting window still drains CLI commands. A second launch also shows a hidden window.
 - Desktop launch uses `App::keep_running`. Close-to-tray and quake hide the window without dropping `TermHub`. Tray Quit (or close when tray is off / close-to-tray is off) drops the hub and reaps ConPTY children.
@@ -66,6 +67,7 @@
 - SGR attributes, OSC 0/2 titles, and BEL tab badges are wired. Pinned Rune rev `080b6271` exposes `TextDecoration`, `TextStyle` weight/italic, and `Tx::set_title`. The app enables Rune `speech` and `audio-decode` so opt-in completion speech and sound can run.
 - Tab rename/reset, pin (blocks close), move left/right, drag reorder, and optional tab color on the tab strip are wired.
 - Multi-line paste confirmation is wired (`terminal.pasteWarn`, confirm dialog). Bracketed paste with the toggle off stays unchanged.
+- OSC 52 clipboard is wired (`terminal.osc52`, default off, prompt-gated reads, copy-ring stores).
 - Window geometry persistence and check-only GitHub Release updates are wired. Acrylic/Mica, plugin loader, WebGL, and updater download/install stay unavailable in the Rune build; their settings keys still round-trip.
 - Chrome tokens live in `crates/app/src/ui/mod.rs`. Tab chips scroll horizontally when the strip overflows; long tab titles and footer CWD/git/sys text truncate. Dialogs keep their current sizes and rely on the pinned kit viewport clamp.
 
@@ -77,7 +79,7 @@
 
 - Product settings/session share `~/.involvex-term/` with the Electron app during overlap.
 - Shell memory lives at `~/.involvex-term/shell-memory.json` (recent dirs/commands). Clipboard history lives at `~/.involvex-term/clipboard-ring.json` and is written only when `terminal.clipboardPersist` is on. A Rune save still round-trips Electron `clipboardRing` in `shell-memory.json`.
-- VTE is `alacritty_terminal` 0.25; PTY is `portable-pty` 0.9 (ConPTY on Windows). Pane `drain_events` handles `PtyWrite`, `Title`, `ResetTitle`, and `Bell`; other VTE events are ignored.
+- VTE is `alacritty_terminal` 0.25; PTY is vendored `portable-pty` 0.9 (ConPTY on Windows, sideloaded OpenConsole so OSC 52 queries reach the pane). Pane `drain_events` handles `PtyWrite`, `Title`, `ResetTitle`, `Bell`, and OSC 52 `ClipboardStore`/`ClipboardLoad` for the `c` target; other VTE events are ignored.
 - `terminal.completionBell` stays at the shared Electron default (`true`). Visual BEL badges honour that toggle. `completionSpeech` (default off) speaks `{tab title} finished` through Rune speech; a non-empty `completionSound` path plays wav/mp3/ogg/m4a/aac/webm/flac. Both fire on the same unfocused-tab BEL as the badge, even when the badge toggle is off.
 - Panic/crash logs go to `~/.involvex-term/logs/crash-<millis>.log`.
 - Quitting the app drops `TermHub`, which kills ConPTY children, joins reader threads, and waits. Hiding to tray or quake keeps the hub alive.

@@ -18,7 +18,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "080b6271e3f0d3e15b2d7
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "080b6271e3f0d3e15b2d7c0a718265217a6a8084" }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "080b6271e3f0d3e15b2d7c0a718265217a6a8084" }
 alacritty_terminal = "0.25"
-portable-pty = "0.9"
+portable-pty = { path = "vendor/portable-pty" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

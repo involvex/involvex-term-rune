@@ -45,6 +45,9 @@ pub enum UpdateCheckResult {
     Failed(String),
 }
 
+// Only the Windows download thread constructs these; elsewhere the channel
+// still exists so `poll_updates` can drain it uniformly.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum UpdateDownloadResult {
     Verified(VerifiedDownload),
     Failed(String),
@@ -63,6 +66,8 @@ pub struct UpdateUiState {
     manual: bool,
     tx: Sender<UpdateCheckResult>,
     rx: Receiver<UpdateCheckResult>,
+    // Cloned only by the Windows download thread; see `UpdateDownloadResult`.
+    #[cfg_attr(not(windows), allow(dead_code))]
     download_tx: Sender<UpdateDownloadResult>,
     download_rx: Receiver<UpdateDownloadResult>,
 }

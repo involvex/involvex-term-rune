@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::{ClipboardType, Config as TermConfig, Osc52, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use anyhow::{Context, Result, bail};
@@ -786,9 +787,11 @@ impl PaneInner {
     }
 
     fn feed_with_marks(&mut self, bytes: &[u8]) {
+        let history_before = self.history_line_hashes();
         if self.pending_osc_tail.is_empty() && !contains_osc_intro(bytes) {
             // Feed original bytes so VTE still sees OSC it understands.
             self.parser.advance(&mut self.term, bytes);
+            self.shift_marks_after_history_change(&history_before);
             return;
         }
 
@@ -825,6 +828,35 @@ impl PaneInner {
         if !oversize && let Some(start) = incomplete {
             self.pending_osc_tail = feed[start..].to_vec();
         }
+        self.shift_marks_after_history_change(&history_before);
+    }
+
+    fn history_line_hashes(&self) -> Vec<u64> {
+        if self.marks.is_empty() {
+            return Vec::new();
+        }
+        let hist = self.term.history_size();
+        let mut hashes = Vec::with_capacity(hist);
+        for offset in (1..=hist).rev() {
+            hashes.push(hash_history_line(&self.term, -(offset as i32)));
+        }
+        hashes
+    }
+
+    fn shift_marks_after_history_change(&mut self, before: &[u64]) {
+        if before.is_empty() || self.marks.is_empty() {
+            return;
+        }
+        let after = self.history_line_hashes();
+        let dropped = dropped_history_lines(before, &after);
+        if dropped == 0 {
+            return;
+        }
+        let dropped = dropped as i64;
+        for mark in &mut self.marks {
+            mark.line -= dropped;
+        }
+        self.prune_evicted_marks();
     }
 
     fn record_raw_mark(&mut self, event: RawMark) {
@@ -859,8 +891,7 @@ impl PaneInner {
     }
 
     fn prune_evicted_marks(&mut self) {
-        let history = self.term.history_size() as i64;
-        self.marks.retain(|m| m.line - history >= -history);
+        self.marks.retain(|m| m.line >= 0);
     }
 
     fn abs_cursor(&self) -> (i64, usize) {
@@ -874,6 +905,29 @@ impl PaneInner {
 
 fn contains_osc_intro(bytes: &[u8]) -> bool {
     bytes.windows(2).any(|w| w == [0x1b, b']']) || bytes.last() == Some(&0x1b)
+}
+
+fn hash_history_line<T>(term: &Term<T>, line: i32) -> u64 {
+    let cols = term.columns();
+    let grid = term.grid();
+    let mut hash = 0xcbf29ce484222325u64;
+    for col in 0..cols {
+        let ch = grid[Point::new(Line(line), Column(col))].c;
+        hash ^= ch as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn dropped_history_lines(before: &[u64], after: &[u64]) -> usize {
+    let n = before.len();
+    for dropped in 0..=n {
+        let keep = n - dropped;
+        if after.len() >= keep && before[dropped..] == after[..keep] {
+            return dropped;
+        }
+    }
+    n
 }
 
 pub struct TermHub {
@@ -1878,6 +1932,47 @@ mod tests {
         );
         assert!(pane.reveal_line(-1).is_none());
         hub.kill("osc-reveal");
+    }
+
+    #[test]
+    fn scrollback_cap_evicts_old_marks() {
+        let hub = TermHub::new();
+        hub.set_scrollback(100);
+        let pane = hub
+            .spawn(
+                "osc-evict",
+                None,
+                40,
+                6,
+                Some(if cfg!(windows) { "cmd" } else { "default" }),
+            )
+            .expect("spawn");
+        pane.kill();
+        pane.feed_output(b"\x1b]133;A\x07OLDPMT\r\n");
+        let early = prompt_anchors(&pane);
+        assert_eq!(early.len(), 1, "{early:?}");
+        let early_line = early[0].line;
+        let mut flood = Vec::new();
+        for i in 0..180 {
+            flood.extend_from_slice(format!("evict{i}\r\n").as_bytes());
+        }
+        pane.feed_output(&flood);
+        pane.feed_output(b"\x1b]133;A\x07NEWPMT\r\n");
+        let marks = pane.prompt_marks();
+        assert!(
+            marks
+                .iter()
+                .all(|m| m.line != early_line || m.kind != MarkKind::Prompt),
+            "evicted prompt should not keep its old line: {marks:?}"
+        );
+        assert!(
+            marks.iter().any(|m| m.kind == MarkKind::Prompt),
+            "newer prompt should remain: {marks:?}"
+        );
+        assert!(
+            pane.reveal_line(early_line).is_none() || marks.iter().all(|m| m.line != early_line)
+        );
+        hub.kill("osc-evict");
     }
 
     #[test]

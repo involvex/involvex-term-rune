@@ -70,6 +70,7 @@
 - OSC 52 clipboard is wired (`terminal.osc52`, default off, prompt-gated reads, copy-ring stores).
 - Window geometry persistence and check-only GitHub Release updates are wired. Acrylic/Mica, plugin loader, WebGL, and updater download/install stay unavailable in the Rune build; their settings keys still round-trip.
 - Chrome tokens live in `crates/app/src/ui/mod.rs`. Tab chips scroll horizontally when the strip overflows; long tab titles and footer CWD/git/sys text truncate. Dialogs keep their current sizes and rely on the pinned kit viewport clamp.
+- Prompt marks parse OSC 133/633 A/B/C/D and jump with `Ctrl+Shift+M` / `Ctrl+Shift+Up` / `Ctrl+Shift+Down` in the focused pane. Built-in profiles still emit only OSC 7 / 9;9 unless the shell itself sends integration marks.
 
 ## Learned preferences
 
@@ -87,3 +88,4 @@
 - Explorer context menu is Windows-only: Settings → Window writes the same HKCU `InvolvexTerm` verbs as Electron (`Directory`, `Directory\Background`, `Drive`) with `"<exe>" nt -d "%V"`. Uninstall/toggle deletes only those three keys. Drive stays classic — the Win11 schema has no Drive ItemType.
 - Window geometry on launch restores `settings.window.x` / `y` / width / height / maximized when the origin is known; unset `x` / `y` still falls back to the primary work area. Placement is saved debounced from Rune `on_placement` and re-clamped when a monitor disappears.
 - Installers: per-user Inno to `%LOCALAPPDATA%\Programs\Involvex Term`. Sparse identity `dev.involvex.term.explorer` / Publisher `CN=involvex` / CLSID `A1B2C3D4-E5F6-7890-ABCD-EF1234567890` match Electron so the last external-location registration wins. Unsigned unless `INVOLVEX_SIGN_PFX` is set; unsigned sparse sideload needs Developer Mode. Build with `scripts/build-installer.ps1`.
+- Prompt marks parse OSC 133/633 A/B/C/D by segmented feeding in `PaneInner::advance` (cwd/E sniff unchanged). Anchors are ephemeral per pane (512 cap, cleared on resize and clear-buffer). `Ctrl+Shift+M` / `Ctrl+Shift+Up` / `Ctrl+Shift+Down` jump and paint in the focused pane only.

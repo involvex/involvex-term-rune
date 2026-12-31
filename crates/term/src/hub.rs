@@ -18,6 +18,7 @@ use parking_lot::{Mutex, RwLock};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, PtySystem, native_pty_system};
 
 use crate::cwd::{self, clear_pending};
+use crate::marks::{self, MAX_PROMPT_MARKS, MarkKind, PromptMark, RawMark};
 use crate::profiles::{
     ResolvedProfile, ShellProfile, default_profile_id, pick_profile, resolve_profile,
     resolve_spawn_cwd,
@@ -30,6 +31,8 @@ pub const MAX_LIVE_PTYS: usize = 24;
 
 /// OSC 52 store/reply size cap, matching the clipboard-ring entry cap.
 pub const MAX_OSC52_BYTES: usize = 64 * 1024;
+
+const MAX_PENDING_MARK_OSC: usize = 4096;
 
 const MAX_PENDING_CLIPBOARD_STORES: usize = 8;
 
@@ -129,6 +132,10 @@ struct PaneInner {
     pending_commands: Vec<String>,
     /// OSC cwd updates pending drain into shell memory.
     pending_dirs: Vec<String>,
+    /// Prompt / command marks from OSC 133/633 and manual mark-prompt.
+    marks: Vec<PromptMark>,
+    /// Incomplete OSC 133/633 bytes held until the terminator arrives.
+    pending_osc_tail: Vec<u8>,
     /// Kept so the PTY stays open for the child lifetime.
     master: Option<Box<dyn MasterPty + Send>>,
     child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
@@ -259,6 +266,8 @@ impl PaneHandle {
                 .parser
                 .advance(&mut inner.term, b"\x1b[2J\x1b[3J\x1b[H");
             g.selection = None;
+            g.marks.clear();
+            g.pending_osc_tail.clear();
             let snap = self.commit_ui_snapshot(&mut g);
             drop(g);
             self.publish(snap);
@@ -320,6 +329,60 @@ impl PaneHandle {
             std::mem::take(&mut g.pending_dirs),
             std::mem::take(&mut g.pending_commands),
         )
+    }
+
+    /// Clone live prompt marks, dropping any whose line has left scrollback.
+    pub fn prompt_marks(&self) -> Vec<PromptMark> {
+        let mut g = self.inner.lock();
+        g.prune_evicted_marks();
+        g.marks.clone()
+    }
+
+    /// Place a manual mark at the cursor. Returns false when an anchor already
+    /// sits on that cell.
+    pub fn mark_at_cursor(&self) -> bool {
+        let snap = {
+            let mut g = self.inner.lock();
+            if !g.record_mark(MarkKind::Manual, None, true) {
+                return false;
+            }
+            self.commit_ui_snapshot(&mut g)
+        };
+        self.publish(snap);
+        true
+    }
+
+    /// Scrollback-absolute line of the live cursor.
+    pub fn abs_cursor_line(&self) -> i64 {
+        let g = self.inner.lock();
+        g.abs_cursor().0
+    }
+
+    /// Scroll so `abs_line` is the top visible row. Returns the viewport row,
+    /// or `None` when the line has been evicted from scrollback.
+    pub fn reveal_line(&self, abs_line: i64) -> Option<usize> {
+        let snap = {
+            let mut g = self.inner.lock();
+            let history = g.term.history_size() as i64;
+            let line_coord = abs_line - history;
+            if line_coord < -history {
+                return None;
+            }
+            let target = (history - abs_line).clamp(0, history) as usize;
+            let current = g.term.grid().display_offset();
+            if target != current {
+                let delta =
+                    (target as i64 - current as i64).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+                g.term.scroll_display(Scroll::Delta(delta));
+                g.selection = None;
+            }
+            let offset = g.term.grid().display_offset() as i64;
+            let row = (line_coord + offset).max(0) as usize;
+            let snap = self.commit_ui_snapshot(&mut g);
+            (snap, row)
+        };
+        self.publish(snap.0);
+        Some(snap.1)
     }
 
     /// Drain OSC 52 clipboard stores for the `c` target. Oversize stores were
@@ -422,6 +485,8 @@ impl PaneHandle {
         g.cols = cols;
         g.rows = rows;
         g.selection = None;
+        g.marks.clear();
+        g.pending_osc_tail.clear();
         let snap = self.commit_ui_snapshot(&mut g);
         drop(g);
         self.publish(snap);
@@ -711,8 +776,7 @@ impl PaneInner {
                 self.pending_commands.push(cmd);
             }
         }
-        // Feed original bytes so VTE still sees OSC it understands; stripped path is for noise-free display.
-        self.parser.advance(&mut self.term, bytes);
+        self.feed_with_marks(bytes);
         self.drain_events();
         // Typing returns the view to the live screen, matching Windows Terminal.
         if self.term.grid().display_offset() != 0 {
@@ -720,6 +784,96 @@ impl PaneInner {
         }
         self.mark_dirty();
     }
+
+    fn feed_with_marks(&mut self, bytes: &[u8]) {
+        if self.pending_osc_tail.is_empty() && !contains_osc_intro(bytes) {
+            // Feed original bytes so VTE still sees OSC it understands.
+            self.parser.advance(&mut self.term, bytes);
+            return;
+        }
+
+        let owned;
+        let feed: &[u8] = if self.pending_osc_tail.is_empty() {
+            bytes
+        } else {
+            let mut buf = std::mem::take(&mut self.pending_osc_tail);
+            buf.extend_from_slice(bytes);
+            owned = buf;
+            &owned
+        };
+
+        let (events, incomplete) = marks::scan_marks(feed);
+        let oversize =
+            incomplete.is_some_and(|start| feed.len().saturating_sub(start) > MAX_PENDING_MARK_OSC);
+        let feed_end = if oversize {
+            feed.len()
+        } else {
+            incomplete.unwrap_or(feed.len())
+        };
+
+        let mut pos = 0;
+        for event in events {
+            if event.start > pos {
+                self.parser.advance(&mut self.term, &feed[pos..event.start]);
+            }
+            self.record_raw_mark(event);
+            pos = event.start;
+        }
+        if pos < feed_end {
+            self.parser.advance(&mut self.term, &feed[pos..feed_end]);
+        }
+        if !oversize && let Some(start) = incomplete {
+            self.pending_osc_tail = feed[start..].to_vec();
+        }
+    }
+
+    fn record_raw_mark(&mut self, event: RawMark) {
+        let _ = self.record_mark(event.kind, event.exit_code, false);
+    }
+
+    fn record_mark(&mut self, kind: MarkKind, exit_code: Option<i32>, manual: bool) -> bool {
+        if !manual && self.term.mode().contains(TermMode::ALT_SCREEN) {
+            return false;
+        }
+        self.prune_evicted_marks();
+        let (line, col) = self.abs_cursor();
+        if kind.is_anchor()
+            && self
+                .marks
+                .iter()
+                .any(|m| m.kind.is_anchor() && m.line == line && m.col == col)
+        {
+            return false;
+        }
+        self.marks.push(PromptMark {
+            line,
+            col,
+            kind,
+            exit_code,
+        });
+        if self.marks.len() > MAX_PROMPT_MARKS {
+            let drop_n = self.marks.len() - MAX_PROMPT_MARKS;
+            self.marks.drain(..drop_n);
+        }
+        true
+    }
+
+    fn prune_evicted_marks(&mut self) {
+        let history = self.term.history_size() as i64;
+        self.marks.retain(|m| m.line - history >= -history);
+    }
+
+    fn abs_cursor(&self) -> (i64, usize) {
+        let point = self.term.grid().cursor.point;
+        (
+            self.term.history_size() as i64 + point.line.0 as i64,
+            point.column.0,
+        )
+    }
+}
+
+fn contains_osc_intro(bytes: &[u8]) -> bool {
+    bytes.windows(2).any(|w| w == [0x1b, b']']) || bytes.last() == Some(&0x1b)
 }
 
 pub struct TermHub {
@@ -953,6 +1107,8 @@ impl TermHub {
             reader: None,
             pending_commands: Vec::new(),
             pending_dirs: Vec::new(),
+            marks: Vec::new(),
+            pending_osc_tail: Vec::new(),
             master: None,
             child: None,
             child_killer: None,
@@ -1089,6 +1245,8 @@ fn spawn_pane(
         reader: None,
         pending_commands: Vec::new(),
         pending_dirs: Vec::new(),
+        marks: Vec::new(),
+        pending_osc_tail: Vec::new(),
         master: Some(pair.master),
         child: Some(child),
         child_killer: Some(killer),
@@ -1560,5 +1718,179 @@ mod tests {
         }
         hub.kill("osc52-pty-store");
         assert_eq!(stores, vec!["hello".to_string()]);
+    }
+
+    fn prompt_anchors(pane: &PaneHandle) -> Vec<PromptMark> {
+        pane.prompt_marks()
+            .into_iter()
+            .filter(|m| m.kind.is_anchor())
+            .collect()
+    }
+
+    #[test]
+    fn osc133_abcd_records_anchors_and_exit_code() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc133-abcd").expect("spawn");
+        pane.feed_output(
+            b"\x1b]133;A\x07P1>\x1b]133;B\x07echo one\r\n\x1b]133;C\x07one\r\n\x1b]133;D;0\x07\
+              \x1b]133;A\x07P2>\x1b]133;B\x07echo two\r\n\x1b]133;C\x07two\r\n\x1b]133;D;1\x07",
+        );
+        let marks = pane.prompt_marks();
+        let kinds: Vec<_> = marks.iter().map(|m| m.kind).collect();
+        assert!(
+            kinds.windows(4).any(|w| w
+                == [
+                    MarkKind::Prompt,
+                    MarkKind::CommandStart,
+                    MarkKind::OutputStart,
+                    MarkKind::Finished
+                ]),
+            "{kinds:?}"
+        );
+        let finished: Vec<_> = marks
+            .iter()
+            .filter(|m| m.kind == MarkKind::Finished)
+            .map(|m| m.exit_code)
+            .collect();
+        assert!(finished.contains(&Some(0)), "{finished:?}");
+        assert!(finished.contains(&Some(1)), "{finished:?}");
+        let anchors = prompt_anchors(&pane);
+        assert!(anchors.len() >= 2, "{anchors:?}");
+        assert!(anchors[1].line > anchors[0].line, "{anchors:?}");
+        hub.kill("osc133-abcd");
+    }
+
+    #[test]
+    fn osc633_abcd_and_e_still_records_command() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc633-e").expect("spawn");
+        pane.feed_output(
+            b"\x1b]633;A\x07P>\x1b]633;B\x07bun test\r\n\x1b]633;C\x07ok\r\n\
+              \x1b]633;E;bun\\x20test\x07\x1b]633;D;0\x07",
+        );
+        let marks = pane.prompt_marks();
+        assert!(
+            marks.iter().any(|m| m.kind == MarkKind::Prompt),
+            "{marks:?}"
+        );
+        assert!(
+            marks
+                .iter()
+                .any(|m| m.kind == MarkKind::Finished && m.exit_code == Some(0)),
+            "{marks:?}"
+        );
+        let (_, commands) = pane.drain_shell_events();
+        assert!(
+            commands.iter().any(|c| c == "bun test"),
+            "633;E must still feed shell memory: {commands:?}"
+        );
+        hub.kill("osc633-e");
+    }
+
+    #[test]
+    fn split_osc_across_chunks_records_once() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc-split").expect("spawn");
+        pane.feed_output(b"pre\x1b]63");
+        assert!(
+            pane.prompt_marks()
+                .iter()
+                .all(|m| m.kind != MarkKind::Prompt),
+            "incomplete OSC must not record a mark yet"
+        );
+        pane.feed_output(b"3;A\x07MARKTEXT");
+        let anchors = prompt_anchors(&pane);
+        assert_eq!(anchors.len(), 1, "{anchors:?}");
+        let snap = pane.snapshot();
+        let text: String = snap.lines.iter().map(|l| l.text.as_str()).collect();
+        assert!(text.contains("pre"), "{text}");
+        assert!(text.contains("MARKTEXT"), "{text}");
+        hub.kill("osc-split");
+    }
+
+    #[test]
+    fn mark_line_tracks_cursor_exactly() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc-line").expect("spawn");
+        pane.feed_output(b"\x1b]133;A\x07first");
+        let first = prompt_anchors(&pane);
+        assert_eq!(first.len(), 1, "{first:?}");
+        pane.feed_output(b"\r\n\x1b]133;A\x07second");
+        let both = prompt_anchors(&pane);
+        assert_eq!(both.len(), 2, "{both:?}");
+        assert_eq!(both[1].line, both[0].line + 1);
+        hub.kill("osc-line");
+    }
+
+    #[test]
+    fn marks_capped_and_cleared() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc-cap").expect("spawn");
+        let mut blob = Vec::new();
+        for _ in 0..(MAX_PROMPT_MARKS + 8) {
+            blob.extend_from_slice(b"\x1b]133;A\x07x\r\n");
+        }
+        pane.feed_output(&blob);
+        let marks = pane.prompt_marks();
+        assert!(marks.len() <= MAX_PROMPT_MARKS, "len {}", marks.len());
+        pane.clear_buffer();
+        assert!(pane.prompt_marks().is_empty());
+        hub.kill("osc-cap");
+    }
+
+    #[test]
+    fn reveal_line_scrolls_history() {
+        let hub = TermHub::new();
+        hub.set_scrollback(200);
+        let pane = hub
+            .spawn(
+                "osc-reveal",
+                None,
+                80,
+                8,
+                Some(if cfg!(windows) { "cmd" } else { "default" }),
+            )
+            .expect("spawn");
+        pane.feed_output(b"\x1b]133;A\x07EARLYPROMPT\r\n");
+        let mut flood = Vec::new();
+        for i in 0..40 {
+            flood.extend_from_slice(format!("line{i}\r\n").as_bytes());
+        }
+        pane.feed_output(&flood);
+        let anchors = prompt_anchors(&pane);
+        let early = anchors
+            .iter()
+            .find(|m| m.kind == MarkKind::Prompt)
+            .copied()
+            .expect("early prompt");
+        let row = pane.reveal_line(early.line).expect("in range");
+        let snap = pane.snapshot();
+        assert!(snap.display_offset > 0, "offset {}", snap.display_offset);
+        assert!(
+            snap.lines
+                .get(row)
+                .is_some_and(|l| l.text.contains("EARLYPROMPT")),
+            "row {row} {:?}",
+            snap.lines
+                .iter()
+                .map(|l| l.text.clone())
+                .collect::<Vec<_>>()
+        );
+        assert!(pane.reveal_line(-1).is_none());
+        hub.kill("osc-reveal");
+    }
+
+    #[test]
+    fn manual_mark_dedupes_on_same_cell() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc-manual").expect("spawn");
+        assert!(pane.mark_at_cursor());
+        let marks = pane.prompt_marks();
+        assert!(
+            marks.iter().any(|m| m.kind == MarkKind::Manual),
+            "{marks:?}"
+        );
+        assert!(!pane.mark_at_cursor());
+        hub.kill("osc-manual");
     }
 }

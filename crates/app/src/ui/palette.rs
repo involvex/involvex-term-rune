@@ -118,6 +118,24 @@ pub fn catalog(s: &State) -> Vec<PaletteItem> {
             PaletteAction::OpenFind,
         ),
         item(
+            "cmd:mark-prompt",
+            "Mark prompt",
+            hotkey_hint(s, "mark-prompt", "Ctrl+Shift+M"),
+            PaletteAction::MarkPrompt,
+        ),
+        item(
+            "cmd:prev-mark",
+            "Previous prompt mark",
+            hotkey_hint(s, "prev-mark", "Ctrl+Shift+Up"),
+            PaletteAction::PrevMark,
+        ),
+        item(
+            "cmd:next-mark",
+            "Next prompt mark",
+            hotkey_hint(s, "next-mark", "Ctrl+Shift+Down"),
+            PaletteAction::NextMark,
+        ),
+        item(
             "cmd:snippets",
             "Command snippets…",
             "Settings",

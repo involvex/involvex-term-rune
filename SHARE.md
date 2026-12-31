@@ -1,10 +1,10 @@
 # Share draft
 
 ## Audience
-People who leave long builds in a background tab and want the terminal to say or play when that pane finishes.
+People who paste multi-line snippets into a terminal and want a chance to cancel before those lines run as commands.
 
 ## Announcement
-Involvex Term’s Rune desktop can now speak and play a sound when a background pane rings BEL. Speech is opt-in under Settings → Terminal and says the tab title plus “finished”. A custom completion sound path accepts wav, mp3, ogg, m4a, aac, webm, and flac. Tab badges stay independent of those two options. Repo: https://github.com/involvex/involvex-term-rune
+Involvex Term’s Rune desktop now asks before a multi-line paste when the pane is not in bracketed-paste mode. A trailing newline alone still pastes as one line, so copy-and-run keeps working. Settings → Terminal → Warn before pasting multiple lines (`terminal.pasteWarn`) also prompts during bracketed paste. Cancel leaves clipboard history unchanged. Repo: https://github.com/involvex/involvex-term-rune
 
 ## Free channels (pick one)
 - GitHub README / Discussions / release notes

@@ -95,6 +95,63 @@ pub fn hits_on_row(
         .collect()
 }
 
+/// Amber ranges for the landed prompt-mark block on one visible row.
+/// Find highlights take priority; this is only used when Find is closed.
+pub fn mark_highlights_on_row(
+    s: &State,
+    pane_id: &str,
+    row: usize,
+    snap: &term::VisibleSnapshot,
+) -> Vec<(usize, usize, bool)> {
+    let Some(&anchor_line) = s.current_mark.get(pane_id) else {
+        return Vec::new();
+    };
+    let Some(handle) = s.hub.get(pane_id) else {
+        return Vec::new();
+    };
+    let marks = handle.prompt_marks();
+    let Some(anchor) = marks
+        .iter()
+        .find(|m| m.kind.is_anchor() && m.line == anchor_line)
+    else {
+        return Vec::new();
+    };
+    let next_anchor = marks
+        .iter()
+        .filter(|m| m.kind.is_anchor() && m.line > anchor.line)
+        .map(|m| m.line)
+        .min();
+    let finished = marks.iter().find(|m| {
+        m.kind == term::MarkKind::Finished
+            && m.line >= anchor.line
+            && next_anchor.is_none_or(|n| m.line < n)
+    });
+    let end_exclusive = if let Some(done) = finished {
+        done.line + 1
+    } else if let Some(next) = next_anchor {
+        next
+    } else {
+        anchor.line + 1
+    };
+    let abs = snap.history_size as i64 - snap.display_offset as i64 + row as i64;
+    if abs < anchor.line || abs >= end_exclusive {
+        return Vec::new();
+    }
+    let Some(line) = snap.lines.get(row) else {
+        return Vec::new();
+    };
+    let start = if abs == anchor.line { anchor.col } else { 0 };
+    let end = line.text.chars().count().max(start);
+    if start >= end && line.text.is_empty() {
+        // Paint at least the prompt cell so an empty prompt line still shows.
+        return vec![(start, start + 1, true)];
+    }
+    if start >= end {
+        return Vec::new();
+    }
+    vec![(start, end, true)]
+}
+
 fn current_pane_id(s: &State) -> String {
     s.find_pane_id
         .clone()

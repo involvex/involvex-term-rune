@@ -384,7 +384,7 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
             let marks = if s.find_open {
                 crate::ui::find::hits_on_row(s, find_hits, pane_id, i)
             } else {
-                Vec::new()
+                crate::ui::find::mark_highlights_on_row(s, pane_id, i, &snap)
             };
             grid = grid.child(paint_row(
                 pane_id,

@@ -230,8 +230,9 @@ pub fn dispatch(s: &mut State, ev: &KeyEvent) -> bool {
         "move-tab-left" => s.move_tab(-1),
         "move-tab-right" => s.move_tab(1),
         "check-updates" => s.check_for_updates(),
-        // Persist-only actions: consume the chord so it does not reach the shell.
-        "mark-prompt" | "prev-mark" | "next-mark" => {}
+        "mark-prompt" => s.mark_prompt(),
+        "prev-mark" => s.jump_mark(-1),
+        "next-mark" => s.jump_mark(1),
         _ => return false,
     }
     true

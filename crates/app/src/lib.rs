@@ -142,6 +142,9 @@ pub enum PaletteAction {
     OpenSftpExplorer,
     ConnectSsh(String),
     CheckUpdates,
+    MarkPrompt,
+    PrevMark,
+    NextMark,
 }
 
 pub struct SnippetEdit {
@@ -577,6 +580,8 @@ pub struct State {
     pub pending_paste: Option<PendingPaste>,
     /// OSC 52 clipboard read waiting for Allow/Deny. Formatter stays on the pane.
     pub pending_osc52_read: Option<PendingOsc52Read>,
+    /// Landed prompt-mark absolute line per pane. Cleared when the pane's marks go away.
+    pub current_mark: HashMap<String, i64>,
     /// Tab index whose rename dialog is open. `None` when the dialog is closed.
     pub rename_tab: Option<usize>,
     pub edit_tab_title: TextEdit,
@@ -790,6 +795,7 @@ impl Default for State {
             pending_close_tab: None,
             pending_paste: None,
             pending_osc52_read: None,
+            current_mark: HashMap::new(),
             rename_tab: None,
             edit_tab_title: TextEdit::new(""),
             rename_tab_opened_title: String::new(),
@@ -1234,6 +1240,9 @@ impl State {
             PaletteAction::OpenSftpExplorer => self.open_explorer(),
             PaletteAction::ConnectSsh(id) => self.connect_saved_ssh(&id),
             PaletteAction::CheckUpdates => self.check_for_updates(),
+            PaletteAction::MarkPrompt => self.mark_prompt(),
+            PaletteAction::PrevMark => self.jump_mark(-1),
+            PaletteAction::NextMark => self.jump_mark(1),
             PaletteAction::OpenSnippets => self.open_snippet_editor(),
             PaletteAction::OpenCode => self.launch_opencode(None),
             PaletteAction::ContinueOpenCode(id) => self.launch_opencode(id.as_deref()),
@@ -2442,7 +2451,81 @@ impl State {
             && let Some(handle) = self.hub.get(&id)
         {
             handle.clear_buffer();
+            self.current_mark.remove(&id);
         }
+    }
+
+    /// Place a manual prompt mark at the focused pane's cursor.
+    pub fn mark_prompt(&mut self) {
+        let Some(id) = self.focused_pane_id() else {
+            return;
+        };
+        let Some(handle) = self.hub.get(&id) else {
+            return;
+        };
+        if handle.mark_at_cursor() {
+            let line = handle
+                .prompt_marks()
+                .into_iter()
+                .rev()
+                .find(|m| m.kind == term::MarkKind::Manual)
+                .map(|m| m.line)
+                .unwrap_or_else(|| handle.abs_cursor_line());
+            self.current_mark.insert(id, line);
+        }
+    }
+
+    /// Jump to the previous (`dir < 0`) or next (`dir > 0`) prompt mark in the
+    /// focused pane. Stops at the oldest/newest mark; does not wrap.
+    pub fn jump_mark(&mut self, dir: i32) {
+        let Some(id) = self.focused_pane_id() else {
+            return;
+        };
+        let Some(handle) = self.hub.get(&id) else {
+            return;
+        };
+        let marks = handle.prompt_marks();
+        let anchors: Vec<i64> = marks
+            .iter()
+            .filter(|m| m.kind.is_anchor())
+            .map(|m| m.line)
+            .collect();
+        if anchors.is_empty() {
+            self.current_mark.remove(&id);
+            return;
+        }
+        let snap = handle.snapshot();
+        let landed = self
+            .current_mark
+            .get(&id)
+            .copied()
+            .filter(|line| anchors.iter().any(|a| a == line));
+        if landed.is_none() {
+            self.current_mark.remove(&id);
+        }
+        if dir > 0 && landed.is_none() && snap.display_offset == 0 {
+            return;
+        }
+        let reference = if let Some(line) = landed {
+            line
+        } else if snap.display_offset == 0 {
+            handle.abs_cursor_line()
+        } else {
+            snap.history_size as i64 - snap.display_offset as i64
+        };
+        let target = if dir < 0 {
+            anchors.iter().copied().rev().find(|line| *line < reference)
+        } else {
+            anchors.iter().copied().find(|line| *line > reference)
+        };
+        let Some(line) = target else {
+            return;
+        };
+        if handle.reveal_line(line).is_none() {
+            self.current_mark.remove(&id);
+            return;
+        }
+        self.current_mark.insert(id, line);
     }
 
     pub fn run_quick_command(&mut self, index: usize) {
@@ -3984,6 +4067,172 @@ mod tests {
             catalog
                 .iter()
                 .any(|c| c.id == "cmd:pin-tab" && c.title == "Unpin tab")
+        );
+    }
+
+    #[test]
+    fn palette_lists_mark_actions() {
+        let state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        let catalog = crate::ui::palette::catalog(&state);
+        for id in ["cmd:mark-prompt", "cmd:prev-mark", "cmd:next-mark"] {
+            assert!(catalog.iter().any(|c| c.id == id), "missing {id}");
+        }
+    }
+
+    fn mark_test_state() -> State {
+        let mut state = paste_test_state();
+        state.settings.hotkeys = session::default_hotkeys();
+        state
+    }
+
+    fn feed_three_commands(handle: &term::PaneHandle) {
+        handle.feed_output(
+            b"\x1b]133;A\x07P1>\x1b]133;B\x07echo one\r\n\x1b]133;C\x07one\r\n\x1b]133;D;0\x07\
+              \x1b]133;A\x07P2>\x1b]133;B\x07echo two\r\n\x1b]133;C\x07two\r\n\x1b]133;D;0\x07\
+              \x1b]133;A\x07P3>\x1b]133;B\x07echo three\r\n\x1b]133;C\x07three\r\n\x1b]133;D;0\x07",
+        );
+        let mut flood = Vec::new();
+        for i in 0..80 {
+            flood.extend_from_slice(format!("pad{i}\r\n").as_bytes());
+        }
+        handle.feed_output(&flood);
+    }
+
+    #[test]
+    fn mark_prompt_hotkey_plants_manual_anchor() {
+        let mut state = mark_test_state();
+        let pane_id = state.focused_pane_id().expect("focused pane");
+        let ctrl_shift = Mods {
+            cmd: true,
+            ctrl: true,
+            shift: true,
+            ..Mods::NONE
+        };
+        assert!(crate::hotkeys::dispatch(
+            &mut state,
+            &KeyEvent {
+                key: Key::Command('m'),
+                mods: ctrl_shift,
+            }
+        ));
+        let marks = state.hub.get(&pane_id).expect("pane").prompt_marks();
+        assert!(
+            marks.iter().any(|m| m.kind == term::MarkKind::Manual),
+            "{marks:?}"
+        );
+        assert!(state.current_mark.contains_key(&pane_id));
+    }
+
+    #[test]
+    fn prev_next_mark_jumps_without_wrapping() {
+        let state = mark_test_state();
+        let pane_id = state.focused_pane_id().expect("focused pane");
+        let ctrl_shift = Mods {
+            cmd: true,
+            ctrl: true,
+            shift: true,
+            ..Mods::NONE
+        };
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.poll = Some(poll_state);
+        rt.frame(0.0);
+        rt.frame(0.05);
+        // Layout resizes the pane, which clears marks. Kill the live shell so
+        // later prompt output cannot snap the jumped view back to the bottom.
+        {
+            let handle = rt.state.hub.get(&pane_id).expect("pane");
+            handle.kill();
+            feed_three_commands(&handle);
+        }
+        let anchors: Vec<i64> = rt
+            .state
+            .hub
+            .get(&pane_id)
+            .expect("pane")
+            .prompt_marks()
+            .into_iter()
+            .filter(|m| m.kind.is_anchor())
+            .map(|m| m.line)
+            .collect();
+        assert!(anchors.len() >= 3, "{anchors:?}");
+        let newest = *anchors.last().expect("newest");
+        let oldest = anchors[0];
+
+        rt.key(KeyEvent {
+            key: Key::Up,
+            mods: ctrl_shift,
+        });
+        rt.frame(0.05);
+        assert_eq!(rt.state.current_mark.get(&pane_id).copied(), Some(newest));
+        let scrolled = rt.state.hub.get(&pane_id).expect("pane").snapshot();
+        assert!(
+            scrolled.history_size > 0,
+            "flood should leave the newest prompt in scrollback"
+        );
+        assert!(
+            scrolled.display_offset > 0,
+            "prev-mark into history should scroll"
+        );
+        assert!(
+            (0..scrolled.rows)
+                .any(|row| rt.find(&format!("pane-{pane_id}-find-{row}-0")).is_some()),
+            "landed command block should paint an amber highlight"
+        );
+
+        rt.key(KeyEvent {
+            key: Key::Up,
+            mods: ctrl_shift,
+        });
+        rt.frame(0.05);
+        let mid = rt.state.current_mark.get(&pane_id).copied().expect("mid");
+        assert!(mid < newest, "mid {mid} newest {newest}");
+
+        rt.key(KeyEvent {
+            key: Key::Up,
+            mods: ctrl_shift,
+        });
+        rt.frame(0.05);
+        assert_eq!(rt.state.current_mark.get(&pane_id).copied(), Some(oldest));
+        rt.key(KeyEvent {
+            key: Key::Up,
+            mods: ctrl_shift,
+        });
+        rt.frame(0.05);
+        assert_eq!(
+            rt.state.current_mark.get(&pane_id).copied(),
+            Some(oldest),
+            "prev-mark must not wrap past the oldest mark"
+        );
+
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: ctrl_shift,
+        });
+        rt.frame(0.05);
+        let after_next = rt.state.current_mark.get(&pane_id).copied().expect("next");
+        assert!(after_next > oldest);
+
+        // Walk forward to the newest mark, then one more next-mark must no-op.
+        for _ in 0..8 {
+            rt.key(KeyEvent {
+                key: Key::Down,
+                mods: ctrl_shift,
+            });
+            rt.frame(0.02);
+        }
+        assert_eq!(rt.state.current_mark.get(&pane_id).copied(), Some(newest));
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: ctrl_shift,
+        });
+        rt.frame(0.05);
+        assert_eq!(
+            rt.state.current_mark.get(&pane_id).copied(),
+            Some(newest),
+            "next-mark must not wrap past the newest mark"
         );
     }
 

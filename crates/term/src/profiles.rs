@@ -29,15 +29,84 @@ pub struct ResolvedProfile {
     pub env: Vec<(String, String)>,
 }
 
-/// PowerShell prompt wrap that emits OSC 7 with the CWD before the user's prompt.
+/// PowerShell prompt wrap that emits OSC 633 A/B/C/D, OSC 7 CWD, and OSC 633 E.
+///
+/// The saved `prompt` ScriptBlock still runs. OSC writes go through `[Console]`
+/// so they do not change the returned prompt text. `B` is appended after that
+/// text; `C`/`E` fire from a PSReadLine history handler when the module is
+/// present, otherwise from an Enter key handler that still calls `AcceptLine`.
+/// The next prompt also emits `E` from `Get-History` so a missed pre-exec hook
+/// still feeds shell memory.
 pub const PWSH_OSC7_INIT: &str = concat!(
     "$__it_pb=(Get-Item function:prompt -EA SilentlyContinue).ScriptBlock;",
+    "$global:__it_seen=$false;",
+    "function global:__it_esc633([string]$s){",
+    "if([string]::IsNullOrEmpty($s)){return ''};",
+    "$sb=New-Object System.Text.StringBuilder;",
+    "foreach($ch in $s.ToCharArray()){$c=[int]$ch;",
+    "if($ch-eq'\\'){[void]$sb.Append('\\\\')}",
+    "elseif($c-lt 32 -or $ch-eq';' -or $c-eq 127){[void]$sb.Append(('\\x{0:x2}' -f $c))}",
+    "else{[void]$sb.Append($ch)}};$sb.ToString()};",
+    "function global:__it_preexec([string]$cmd){",
+    "try{[Console]::Write([char]27+']633;E;'+(__it_esc633 $cmd)+[char]7+[char]27+']633;C'+[char]7)}catch{}};",
     "function global:prompt{",
-    "try{[Console]::Write([char]27+']7;file://localhost/'+[uri]::EscapeDataString($PWD.Path)+[char]7)}catch{};",
-    "if($__it_pb){&$__it_pb}else{'PS '+$PWD.Path+'> '}}"
+    "try{",
+    "if($global:__it_seen){$ec=0;if(-not $?){if($null-ne$LASTEXITCODE){$ec=[int]$LASTEXITCODE}else{$ec=1}};",
+    "$h=Get-History -Count 1 -EA SilentlyContinue;",
+    "if($h -and $h.CommandLine){[Console]::Write([char]27+']633;E;'+(__it_esc633 $h.CommandLine)+[char]7)};",
+    "[Console]::Write([char]27+']633;D;'+$ec+[char]7)};",
+    "$global:__it_seen=$true;",
+    "[Console]::Write([char]27+']633;A'+[char]7);",
+    "[Console]::Write([char]27+']7;file://localhost/'+[uri]::EscapeDataString($PWD.Path)+[char]7)",
+    "}catch{};",
+    "$p=if($__it_pb){&$__it_pb}else{'PS '+$PWD.Path+'> '};",
+    "\"$p$([char]27)]633;B$([char]7)\"};",
+    "try{",
+    "if(Get-Module -ListAvailable PSReadLine){",
+    "Import-Module PSReadLine -EA SilentlyContinue;",
+    "try{Set-PSReadLineOption -AddToHistoryHandler {param($c) __it_preexec $c; $true}}",
+    "catch{Set-PSReadLineKeyHandler -Key Enter -ScriptBlock {",
+    "$line=$null;$cur=$null;",
+    "try{[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line,[ref]$cur)}catch{};",
+    "__it_preexec ([string]$line);",
+    "[Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()}}}",
+    "}catch{}"
 );
 
-pub const CMD_OSC9_PROMPT: &str = "prompt $E]9;9;$P$E\\$P$G";
+/// cmd prompt: OSC 633 A, OSC 9;9 cwd, visible prompt, OSC 633 B. ST (`$E\`) terminates each OSC.
+pub const CMD_OSC9_PROMPT: &str = "prompt $E]633;A$E\\$E]9;9;$P$E\\$P$G$E]633;B$E\\";
+
+/// Bash helper script: OSC 7 plus OSC 633 A/B/C/D/E. Loaded from a rcfile after the user's bashrc.
+pub const BASH_OSC_INIT: &str = concat!(
+    "__it_osc7(){ printf '\\033]7;file://localhost%s\\007' \"${PWD// /%20}\"; };",
+    "__it_esc633(){ local s=${1-}; s=${s//\\\\/\\\\\\\\}; s=${s//;/\\\\x3b}; printf '%s' \"$s\"; };",
+    "__it_prompt_command(){ local ec=$?; printf '\\033]633;D;%s\\007' \"$ec\"; __it_osc7; ",
+    "printf '\\033]633;A\\007'; __it_at_prompt=1; };",
+    "__it_preexec(){ if [ -n \"$COMP_LINE\" ]; then return; fi; ",
+    "if [ \"${__it_at_prompt-}\" != 1 ]; then return; fi; __it_at_prompt=0; ",
+    "printf '\\033]633;E;%s\\007' \"$(__it_esc633 \"$BASH_COMMAND\")\"; printf '\\033]633;C\\007'; };",
+    "export -f __it_osc7 __it_esc633 __it_prompt_command __it_preexec;",
+    "PROMPT_COMMAND=\"__it_prompt_command${PROMPT_COMMAND:+; $PROMPT_COMMAND}\";",
+    "export PROMPT_COMMAND;",
+    "PS1=\"${PS1}\\[\\033]633;B\\007\\]\";",
+    "trap '__it_preexec' DEBUG;",
+);
+
+/// WSL bash: OSC 9;9 cwd plus OSC 633 marks. `wslpath` keeps the Windows cwd.
+pub const WSL_OSC_INIT: &str = concat!(
+    "__it_osc99(){ printf '\\033]9;9;%s\\033\\\\' \"$(wslpath -w \"$PWD\")\"; };",
+    "__it_esc633(){ local s=${1-}; s=${s//\\\\/\\\\\\\\}; s=${s//;/\\\\x3b}; printf '%s' \"$s\"; };",
+    "__it_prompt_command(){ local ec=$?; printf '\\033]633;D;%s\\007' \"$ec\"; __it_osc99; ",
+    "printf '\\033]633;A\\007'; __it_at_prompt=1; };",
+    "__it_preexec(){ if [ -n \"$COMP_LINE\" ]; then return; fi; ",
+    "if [ \"${__it_at_prompt-}\" != 1 ]; then return; fi; __it_at_prompt=0; ",
+    "printf '\\033]633;E;%s\\007' \"$(__it_esc633 \"$BASH_COMMAND\")\"; printf '\\033]633;C\\007'; };",
+    "export -f __it_osc99 __it_esc633 __it_prompt_command __it_preexec;",
+    "PROMPT_COMMAND=\"__it_prompt_command${PROMPT_COMMAND:+; $PROMPT_COMMAND}\";",
+    "export PROMPT_COMMAND;",
+    "PS1=\"${PS1}\\[\\033]633;B\\007\\]\";",
+    "trap '__it_preexec' DEBUG;",
+);
 
 fn exists(p: &Path) -> bool {
     p.exists()
@@ -248,15 +317,28 @@ pub fn resolve_profile(profile: &ShellProfile) -> ResolvedProfile {
                     .any(|a| matches!(a.as_str(), "-e" | "--exec" | "--" | "-u"));
                 let args = if available && !custom_cmd {
                     let mut a = extra;
-                    // WSL OSC 9;9 via bash PROMPT_COMMAND
-                    let script = r#"PROMPT_COMMAND='printf "\033]9;9;%s\033\\" "$(wslpath -w "$PWD")"'; export PROMPT_COMMAND"#;
-                    let b64 = base64_encode(script.as_bytes());
-                    a.extend([
-                        "-e".into(),
-                        "bash".into(),
-                        "-c".into(),
-                        format!("eval $(echo {b64}|base64 -d);exec bash -i"),
-                    ]);
+                    // WSL: OSC 9;9 cwd + OSC 633 marks. Prefer a rcfile so DEBUG/PS1
+                    // survive `exec`; fall back to an inline script.
+                    if let Ok(rc) = ensure_wsl_osc_rcfile() {
+                        let win = rc.display().to_string();
+                        a.extend([
+                            "-e".into(),
+                            "bash".into(),
+                            "-c".into(),
+                            format!(
+                                "rc=$(wslpath -u {}); exec bash --rcfile \"$rc\" -i",
+                                bash_single_quote(&win)
+                            ),
+                        ]);
+                    } else {
+                        let b64 = base64_encode(WSL_OSC_INIT.as_bytes());
+                        a.extend([
+                            "-e".into(),
+                            "bash".into(),
+                            "-c".into(),
+                            format!("eval $(echo {b64}|base64 -d);exec bash -i"),
+                        ]);
+                    }
                     a
                 } else {
                     extra
@@ -311,20 +393,28 @@ pub fn resolve_profile(profile: &ShellProfile) -> ResolvedProfile {
         .collect();
 
     if base == "bash" || base == "sh" {
-        let script = concat!(
-            "__it_osc7(){ printf '\\033]7;file://localhost%s\\007' \"${PWD// /%20}\"; };",
-            "export -f __it_osc7;",
-            "PROMPT_COMMAND=\"__it_osc7${PROMPT_COMMAND:+; $PROMPT_COMMAND}\";",
-            "export PROMPT_COMMAND;",
-            "exec bash -i"
-        );
-        let b64 = base64_encode(script.as_bytes());
         let mut args = rest;
         if login {
             args.push("--login".into());
         }
-        args.push("-c".into());
-        args.push(format!("eval \"$(echo {b64} | base64 -d)\""));
+        // `--rcfile` is ignored for login shells, so a login launch execs a
+        // second interactive bash that loads our rc after the user's bashrc.
+        if let Ok(rc) = ensure_bash_osc_rcfile() {
+            let rc = rc.display().to_string();
+            if login {
+                args.push("-c".into());
+                args.push(format!("exec bash --rcfile {} -i", bash_single_quote(&rc)));
+            } else {
+                args.push("--rcfile".into());
+                args.push(rc);
+                args.push("-i".into());
+            }
+        } else {
+            let script = format!("{BASH_OSC_INIT}exec bash -i");
+            let b64 = base64_encode(script.as_bytes());
+            args.push("-c".into());
+            args.push(format!("eval \"$(echo {b64} | base64 -d)\""));
+        }
         return ResolvedProfile {
             available: true,
             shell,
@@ -363,6 +453,32 @@ pub fn resolve_profile(profile: &ShellProfile) -> ResolvedProfile {
     }
 }
 
+fn bash_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn write_bash_rcfile(dir_name: &str, init: &str) -> std::io::Result<PathBuf> {
+    let dir = std::env::temp_dir().join(dir_name);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("bashrc");
+    let body = format!(
+        "# involvex-term OSC\n\
+         if [ -f /etc/bash.bashrc ]; then . /etc/bash.bashrc; fi\n\
+         if [ -f \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"; fi\n\
+         {init}\n"
+    );
+    std::fs::write(&path, body)?;
+    Ok(path)
+}
+
+fn ensure_bash_osc_rcfile() -> std::io::Result<PathBuf> {
+    write_bash_rcfile("involvex-term-bash-osc", BASH_OSC_INIT)
+}
+
+fn ensure_wsl_osc_rcfile() -> std::io::Result<PathBuf> {
+    write_bash_rcfile("involvex-term-wsl-osc", WSL_OSC_INIT)
+}
+
 fn ensure_zsh_osc7_zdotdir() -> std::io::Result<PathBuf> {
     let dir = std::env::temp_dir().join("involvex-term-zsh-osc7");
     std::fs::create_dir_all(&dir)?;
@@ -373,13 +489,19 @@ fn ensure_zsh_osc7_zdotdir() -> std::io::Result<PathBuf> {
     });
     let q = |s: &str| s.replace('\'', "'\\''");
     let zshrc = format!(
-        "# involvex-term OSC7\n\
+        "# involvex-term OSC7 + OSC 633\n\
          __it_user_zdot='{u}'\n\
          if [ -f \"$__it_user_zdot/.zshrc\" ]; then . \"$__it_user_zdot/.zshrc\"; \
          elif [ -f \"$HOME/.zshrc\" ]; then . \"$HOME/.zshrc\"; fi\n\
          __it_osc7() {{ print -n \"\\033]7;file://localhost${{PWD// /%20}}\\007\"; }}\n\
-         typeset -ga precmd_functions\n\
-         precmd_functions=(${{precmd_functions:#__it_osc7}} __it_osc7)\n",
+         __it_esc633() {{ local s=\"${{1-}}\"; s=\"${{s//\\\\/\\\\\\\\}}\"; s=\"${{s//;\\\\x3b}}\"; print -rn -- \"$s\"; }}\n\
+         __it_precmd() {{ local ec=$?; print -n \"\\033]633;D;${{ec}}\\007\"; __it_osc7; print -n \"\\033]633;A\\007\"; }}\n\
+         __it_preexec() {{ print -n \"\\033]633;E;$(__it_esc633 \"$1\")\\007\\033]633;C\\007\"; }}\n\
+         typeset -ga precmd_functions preexec_functions\n\
+         precmd_functions=(${{precmd_functions:#__it_osc7}})\n\
+         precmd_functions=(${{precmd_functions:#__it_precmd}} __it_precmd)\n\
+         preexec_functions=(${{preexec_functions:#__it_preexec}} __it_preexec)\n\
+         PS1=\"${{PS1}}\"$'%{{\\033]633;B\\007%}}'\n",
         u = q(&user_zdot)
     );
     std::fs::write(dir.join(".zshrc"), zshrc)?;
@@ -442,9 +564,82 @@ mod tests {
         assert!(p.is_dir());
     }
 
+    #[test]
+    fn pwsh_init_emits_633_and_keeps_osc7() {
+        assert!(PWSH_OSC7_INIT.contains("]633;A"), "{PWSH_OSC7_INIT}");
+        assert!(PWSH_OSC7_INIT.contains("]633;B"), "{PWSH_OSC7_INIT}");
+        assert!(PWSH_OSC7_INIT.contains("]633;C"), "{PWSH_OSC7_INIT}");
+        assert!(PWSH_OSC7_INIT.contains("]633;D;"), "{PWSH_OSC7_INIT}");
+        assert!(PWSH_OSC7_INIT.contains("]633;E;"), "{PWSH_OSC7_INIT}");
+        assert!(
+            PWSH_OSC7_INIT.contains("]7;file://localhost/"),
+            "{PWSH_OSC7_INIT}"
+        );
+        assert!(
+            PWSH_OSC7_INIT.contains("function:prompt"),
+            "must chain the existing prompt: {PWSH_OSC7_INIT}"
+        );
+    }
+
+    #[test]
+    fn cmd_prompt_emits_633_ab_and_keeps_osc99() {
+        assert!(CMD_OSC9_PROMPT.contains("]633;A"), "{CMD_OSC9_PROMPT}");
+        assert!(CMD_OSC9_PROMPT.contains("]633;B"), "{CMD_OSC9_PROMPT}");
+        assert!(CMD_OSC9_PROMPT.contains("]9;9;"), "{CMD_OSC9_PROMPT}");
+        assert!(
+            !CMD_OSC9_PROMPT.contains("]633;C") && !CMD_OSC9_PROMPT.contains("]633;D"),
+            "cmd has no clean C/D hook: {CMD_OSC9_PROMPT}"
+        );
+    }
+
+    #[test]
+    fn bash_and_wsl_init_emit_633() {
+        for script in [BASH_OSC_INIT, WSL_OSC_INIT] {
+            assert!(script.contains("633;A"), "{script}");
+            assert!(script.contains("633;B"), "{script}");
+            assert!(script.contains("633;C"), "{script}");
+            assert!(script.contains("633;D;"), "{script}");
+            assert!(script.contains("633;E;"), "{script}");
+            assert!(script.contains("trap '__it_preexec' DEBUG"), "{script}");
+        }
+        assert!(
+            BASH_OSC_INIT.contains("7;file://localhost"),
+            "{BASH_OSC_INIT}"
+        );
+        assert!(WSL_OSC_INIT.contains("]9;9;"), "{WSL_OSC_INIT}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_pwsh_and_cmd_spawn_args_carry_633() {
+        let pwsh = resolve_profile(&ShellProfile {
+            id: "pwsh".into(),
+            name: "pwsh".into(),
+            kind: ProfileKind::Pwsh,
+            command: None,
+            args: Vec::new(),
+            env: Vec::new(),
+        });
+        let joined = pwsh.args.join(" ");
+        assert!(joined.contains("]633;A"), "{joined}");
+        assert!(joined.contains("]7;file://localhost/"), "{joined}");
+
+        let cmd = resolve_profile(&ShellProfile {
+            id: "cmd".into(),
+            name: "cmd".into(),
+            kind: ProfileKind::Cmd,
+            command: None,
+            args: Vec::new(),
+            env: Vec::new(),
+        });
+        let joined = cmd.args.join(" ");
+        assert!(joined.contains("]633;A"), "{joined}");
+        assert!(joined.contains("]9;9;"), "{joined}");
+    }
+
     #[cfg(not(windows))]
     #[test]
-    fn bash_osc7_hook_survives_exec() {
+    fn bash_osc_hook_survives_exec() {
         let profile = ShellProfile {
             id: "bash".into(),
             name: "bash".into(),
@@ -456,53 +651,26 @@ mod tests {
         let resolved = resolve_profile(&profile);
         let joined = resolved.args.join(" ");
         assert!(
-            joined.contains("export -f __it_osc7") || joined.contains("base64"),
-            "bash launch must keep the OSC 7 helper across exec: {joined}"
+            joined.contains("--rcfile") || joined.contains("base64"),
+            "bash launch must keep the OSC helper across exec: {joined}"
         );
-        // The encoded script is what bash actually evaluates.
-        let encoded = resolved
-            .args
-            .iter()
-            .find(|a| a.contains("base64 -d"))
-            .expect("bash -c payload");
-        let b64 = encoded
-            .split("echo ")
-            .nth(1)
-            .and_then(|s| s.split(" |").next())
-            .expect("base64 token");
-        let decoded = String::from_utf8(base64_decode(b64)).expect("utf8 script");
-        assert!(decoded.contains("export -f __it_osc7"), "{decoded}");
-        assert!(decoded.contains("exec bash -i"), "{decoded}");
+        let rc = ensure_bash_osc_rcfile().expect("rcfile");
+        let text = std::fs::read_to_string(rc).expect("bashrc");
+        assert!(text.contains("export -f __it_osc7"), "{text}");
+        assert!(text.contains("633;A"), "{text}");
+        assert!(text.contains(".bashrc"), "{text}");
     }
-}
 
-#[cfg(test)]
-fn base64_decode(input: &str) -> Vec<u8> {
-    fn val(c: u8) -> Option<u8> {
-        match c {
-            b'A'..=b'Z' => Some(c - b'A'),
-            b'a'..=b'z' => Some(c - b'a' + 26),
-            b'0'..=b'9' => Some(c - b'0' + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
-        }
+    #[cfg(not(windows))]
+    #[test]
+    fn zsh_zdotdir_emits_633_after_user_rc() {
+        let dir = ensure_zsh_osc7_zdotdir().expect("zdotdir");
+        let text = std::fs::read_to_string(dir.join(".zshrc")).expect("zshrc");
+        assert!(text.contains(".zshrc"), "{text}");
+        assert!(text.contains("633;A"), "{text}");
+        assert!(text.contains("633;B"), "{text}");
+        assert!(text.contains("633;C"), "{text}");
+        assert!(text.contains("__it_preexec"), "{text}");
+        assert!(text.contains("7;file://localhost"), "{text}");
     }
-    let bytes: Vec<u8> = input.bytes().filter(|c| *c != b'=').collect();
-    let mut out = Vec::new();
-    for chunk in bytes.chunks(4) {
-        let n = chunk
-            .iter()
-            .fold(0u32, |acc, c| (acc << 6) | u32::from(val(*c).unwrap_or(0)));
-        let pad = 4 - chunk.len();
-        let n = n << (pad * 6);
-        out.push(((n >> 16) & 255) as u8);
-        if chunk.len() > 2 {
-            out.push(((n >> 8) & 255) as u8);
-        }
-        if chunk.len() > 3 {
-            out.push((n & 255) as u8);
-        }
-    }
-    out
 }

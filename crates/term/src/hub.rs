@@ -36,6 +36,12 @@ const MAX_PENDING_MARK_OSC: usize = 4096;
 
 const MAX_PENDING_CLIPBOARD_STORES: usize = 8;
 
+/// Cap on raw B→C command bytes kept while a shell types a line.
+const MAX_BC_CAPTURE: usize = 4096;
+
+/// Cap on a sanitized B→C command recorded into shell memory.
+const MAX_BC_COMMAND_CHARS: usize = 512;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PaneId(pub String);
 
@@ -136,6 +142,14 @@ struct PaneInner {
     marks: Vec<PromptMark>,
     /// Incomplete OSC 133/633 bytes held until the terminator arrives.
     pending_osc_tail: Vec<u8>,
+    /// True between OSC 133/633 `B` and `C` while the command line is echoed.
+    bc_capturing: bool,
+    /// Raw bytes echoed between `B` and `C`.
+    bc_buf: Vec<u8>,
+    /// Sanitized B→C command waiting for `D`/`A` unless `633;E` arrived.
+    bc_candidate: Option<String>,
+    /// `633;E` arrived for the current command, so B→C must not also record it.
+    bc_saw_e: bool,
     /// Kept so the PTY stays open for the child lifetime.
     master: Option<Box<dyn MasterPty + Send>>,
     child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
@@ -268,6 +282,7 @@ impl PaneHandle {
             g.selection = None;
             g.marks.clear();
             g.pending_osc_tail.clear();
+            g.reset_bc_capture();
             let snap = self.commit_ui_snapshot(&mut g);
             drop(g);
             self.publish(snap);
@@ -487,6 +502,7 @@ impl PaneHandle {
         g.selection = None;
         g.marks.clear();
         g.pending_osc_tail.clear();
+        g.reset_bc_capture();
         let snap = self.commit_ui_snapshot(&mut g);
         drop(g);
         self.publish(snap);
@@ -773,7 +789,10 @@ impl PaneInner {
         }
         for cmd in sniff.commands {
             if !cmd.is_empty() {
-                self.pending_commands.push(cmd);
+                self.note_osc633_e();
+                if self.pending_commands.last() != Some(&cmd) {
+                    self.pending_commands.push(cmd);
+                }
             }
         }
         self.feed_with_marks(bytes);
@@ -788,6 +807,7 @@ impl PaneInner {
     fn feed_with_marks(&mut self, bytes: &[u8]) {
         if self.pending_osc_tail.is_empty() && !contains_osc_intro(bytes) {
             // Feed original bytes so VTE still sees OSC it understands.
+            self.capture_bc_bytes(bytes);
             self.parser.advance(&mut self.term, bytes);
             return;
         }
@@ -812,15 +832,23 @@ impl PaneInner {
         };
 
         let mut pos = 0;
+        let mut captured = 0;
         for event in events {
             if event.start > pos {
                 self.parser.advance(&mut self.term, &feed[pos..event.start]);
             }
+            if event.start > captured {
+                self.capture_bc_bytes(&feed[captured..event.start]);
+            }
             self.record_raw_mark(event);
             pos = event.start;
+            captured = event.end;
         }
         if pos < feed_end {
             self.parser.advance(&mut self.term, &feed[pos..feed_end]);
+        }
+        if feed_end > captured {
+            self.capture_bc_bytes(&feed[captured..feed_end]);
         }
         if !oversize && let Some(start) = incomplete {
             self.pending_osc_tail = feed[start..].to_vec();
@@ -828,7 +856,70 @@ impl PaneInner {
     }
 
     fn record_raw_mark(&mut self, event: RawMark) {
-        let _ = self.record_mark(event.kind, event.exit_code, false);
+        if self.record_mark(event.kind, event.exit_code, false) {
+            self.on_mark_for_bc(event.kind);
+        }
+    }
+
+    fn reset_bc_capture(&mut self) {
+        self.bc_capturing = false;
+        self.bc_buf.clear();
+        self.bc_candidate = None;
+        self.bc_saw_e = false;
+    }
+
+    fn note_osc633_e(&mut self) {
+        // Sniff runs before mark scanning, so `E` in the same chunk as `B`/`C`
+        // must stick across CommandStart.
+        self.bc_saw_e = true;
+        self.bc_candidate = None;
+    }
+
+    fn capture_bc_bytes(&mut self, bytes: &[u8]) {
+        if !self.bc_capturing || bytes.is_empty() {
+            return;
+        }
+        let room = MAX_BC_CAPTURE.saturating_sub(self.bc_buf.len());
+        if room == 0 {
+            return;
+        }
+        self.bc_buf
+            .extend_from_slice(&bytes[..bytes.len().min(room)]);
+    }
+
+    fn on_mark_for_bc(&mut self, kind: MarkKind) {
+        match kind {
+            MarkKind::CommandStart => {
+                self.flush_bc_candidate();
+                self.bc_capturing = true;
+                self.bc_buf.clear();
+            }
+            MarkKind::OutputStart => {
+                if self.bc_capturing {
+                    if !self.bc_saw_e {
+                        self.bc_candidate = sanitize_bc_command(&self.bc_buf);
+                    }
+                    self.bc_capturing = false;
+                    self.bc_buf.clear();
+                }
+            }
+            MarkKind::Finished | MarkKind::Prompt => {
+                self.flush_bc_candidate();
+            }
+            MarkKind::Manual => {}
+        }
+    }
+
+    fn flush_bc_candidate(&mut self) {
+        if let Some(cmd) = self.bc_candidate.take()
+            && !self.bc_saw_e
+            && self.pending_commands.last() != Some(&cmd)
+        {
+            self.pending_commands.push(cmd);
+        }
+        self.bc_saw_e = false;
+        self.bc_capturing = false;
+        self.bc_buf.clear();
     }
 
     fn record_mark(&mut self, kind: MarkKind, exit_code: Option<i32>, manual: bool) -> bool {
@@ -874,6 +965,80 @@ impl PaneInner {
 
 fn contains_osc_intro(bytes: &[u8]) -> bool {
     bytes.windows(2).any(|w| w == [0x1b, b']']) || bytes.last() == Some(&0x1b)
+}
+
+/// Turn echoed B→C bytes into a single command line. Hidden-input prompts never
+/// echo the secret, so only the visible command text is kept.
+fn sanitize_bc_command(raw: &[u8]) -> Option<String> {
+    let lossy = String::from_utf8_lossy(raw);
+    let last = lossy
+        .rsplit(['\r', '\n'])
+        .find(|part| !part.trim().is_empty())
+        .unwrap_or("");
+    let stripped = strip_terminal_controls(last);
+    let trimmed = stripped.trim();
+    if trimmed.is_empty() || trimmed.chars().all(|c| c.is_control()) {
+        return None;
+    }
+    let mut out = String::new();
+    for ch in trimmed.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        out.push(ch);
+        if out.chars().count() >= MAX_BC_COMMAND_CHARS {
+            break;
+        }
+    }
+    let out = out.trim().to_string();
+    if out.is_empty() { None } else { Some(out) }
+}
+
+fn strip_terminal_controls(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            i += 1;
+            if i >= bytes.len() {
+                break;
+            }
+            match bytes[i] {
+                b'[' => {
+                    i += 1;
+                    while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1;
+                    }
+                }
+                b']' => {
+                    i += 1;
+                    while i < bytes.len() {
+                        if bytes[i] == 0x07 {
+                            i += 1;
+                            break;
+                        }
+                        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                            i += 2;
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+                _ => {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        let ch = input[i..].chars().next().unwrap_or('\u{fffd}');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 pub struct TermHub {
@@ -1109,6 +1274,10 @@ impl TermHub {
             pending_dirs: Vec::new(),
             marks: Vec::new(),
             pending_osc_tail: Vec::new(),
+            bc_capturing: false,
+            bc_buf: Vec::new(),
+            bc_candidate: None,
+            bc_saw_e: false,
             master: None,
             child: None,
             child_killer: None,
@@ -1136,11 +1305,21 @@ impl TermHub {
         Ok(arc)
     }
 
-    /// Spawn using the built-in `cmd` profile on Windows so shutdown tests stay fast.
+    /// Spawn a quiet test shell so injected OSC is not mixed with live prompt marks.
+    /// Windows `cmd` extra args replace the built-in prompt wrap; production panes
+    /// still go through [`resolve_profile`].
     #[cfg(test)]
     pub fn spawn_test_shell(&self, id: impl Into<String>) -> Result<Arc<PaneHandle>> {
-        let profile = if cfg!(windows) { Some("cmd") } else { None };
-        self.spawn(id, None, 80, 24, profile)
+        if cfg!(windows) {
+            let mut profiles = self.profiles.lock().clone();
+            if let Some(cmd) = profiles.iter_mut().find(|p| p.id == "cmd") {
+                cmd.args = vec!["/d".into(), "/k".into(), "prompt $P$G".into()];
+            }
+            *self.profiles.lock() = profiles;
+            self.spawn(id, None, 80, 24, Some("cmd"))
+        } else {
+            self.spawn(id, None, 80, 24, None)
+        }
     }
 
     pub fn kill(&self, id: &str) {
@@ -1247,6 +1426,10 @@ fn spawn_pane(
         pending_dirs: Vec::new(),
         marks: Vec::new(),
         pending_osc_tail: Vec::new(),
+        bc_capturing: false,
+        bc_buf: Vec::new(),
+        bc_candidate: None,
+        bc_saw_e: false,
         master: Some(pair.master),
         child: Some(child),
         child_killer: Some(killer),
@@ -1785,6 +1968,134 @@ mod tests {
             "633;E must still feed shell memory: {commands:?}"
         );
         hub.kill("osc633-e");
+    }
+
+    #[test]
+    fn bc_text_feeds_shell_memory_without_633_e() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc-bc").expect("spawn");
+        pane.feed_output(
+            b"\x1b]133;A\x07P>\x1b]133;B\x07echo one\r\n\x1b]133;C\x07one\r\n\x1b]133;D;0\x07",
+        );
+        let (_, commands) = pane.drain_shell_events();
+        assert_eq!(commands, vec!["echo one".to_string()], "{commands:?}");
+        hub.kill("osc-bc");
+    }
+
+    #[test]
+    fn bc_text_does_not_duplicate_633_e() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc-bc-e").expect("spawn");
+        pane.feed_output(
+            b"\x1b]633;A\x07P>\x1b]633;B\x07bun test\r\n\
+              \x1b]633;E;bun\\x20test\x07\x1b]633;C\x07ok\r\n\x1b]633;D;0\x07",
+        );
+        let (_, commands) = pane.drain_shell_events();
+        assert_eq!(commands, vec!["bun test".to_string()], "{commands:?}");
+        hub.kill("osc-bc-e");
+    }
+
+    #[test]
+    fn bc_text_does_not_duplicate_633_e_after_c() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc-bc-e-after").expect("spawn");
+        pane.feed_output(
+            b"\x1b]633;A\x07P>\x1b]633;B\x07bun test\r\n\x1b]633;C\x07ok\r\n\
+              \x1b]633;E;bun\\x20test\x07\x1b]633;D;0\x07",
+        );
+        let (_, commands) = pane.drain_shell_events();
+        assert_eq!(commands, vec!["bun test".to_string()], "{commands:?}");
+        hub.kill("osc-bc-e-after");
+    }
+
+    #[test]
+    fn bc_capture_strips_ansi_and_ignores_hidden_prompt_text() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc-bc-secret").expect("spawn");
+        pane.feed_output(
+            b"\x1b]133;A\x07P>\x1b]133;B\x07\x1b[32mssh host\x1b[0m\r\n\
+              \x1b]133;C\x07Password:\x1b]133;D;0\x07",
+        );
+        let (_, commands) = pane.drain_shell_events();
+        assert_eq!(commands, vec!["ssh host".to_string()], "{commands:?}");
+        assert!(
+            commands
+                .iter()
+                .all(|c| !c.to_ascii_lowercase().contains("password")),
+            "{commands:?}"
+        );
+        hub.kill("osc-bc-secret");
+    }
+
+    #[test]
+    fn bc_capture_spans_chunks_without_osc() {
+        let hub = TermHub::new();
+        let pane = hub.spawn_test_shell("osc-bc-split").expect("spawn");
+        pane.feed_output(b"\x1b]133;B\x07git ");
+        pane.feed_output(b"status\r\n");
+        pane.feed_output(b"\x1b]133;C\x07\x1b]133;D;0\x07");
+        let (_, commands) = pane.drain_shell_events();
+        assert_eq!(commands, vec!["git status".to_string()], "{commands:?}");
+        hub.kill("osc-bc-split");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn builtin_pwsh_emits_prompt_marks_and_records_command() {
+        let hub = TermHub::new();
+        let pane = match hub.spawn("pwsh-live-marks", None, 80, 24, Some("pwsh")) {
+            Ok(pane) => pane,
+            Err(_) => return,
+        };
+        let mut saw_prompt = false;
+        for _ in 0..80 {
+            if pane
+                .prompt_marks()
+                .iter()
+                .any(|m| m.kind == MarkKind::Prompt)
+            {
+                saw_prompt = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        if !saw_prompt {
+            hub.kill("pwsh-live-marks");
+            panic!("pwsh wrap did not emit OSC 633;A");
+        }
+        pane.write(b"Write-Output hi\r").expect("write command");
+        let mut commands = Vec::new();
+        let mut saw_finished = false;
+        for _ in 0..80 {
+            commands.extend(pane.drain_shell_events().1);
+            if pane
+                .prompt_marks()
+                .iter()
+                .any(|m| m.kind == MarkKind::Finished)
+            {
+                saw_finished = true;
+            }
+            if saw_finished && commands.iter().any(|c| c.contains("Write-Output")) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        commands.extend(pane.drain_shell_events().1);
+        let anchors = prompt_anchors(&pane);
+        let jumped = anchors
+            .first()
+            .and_then(|mark| pane.reveal_line(mark.line))
+            .is_some();
+        hub.kill("pwsh-live-marks");
+        assert!(saw_finished, "pwsh wrap did not emit OSC 633;D");
+        assert!(
+            commands.iter().any(|c| c.contains("Write-Output")),
+            "shell memory missed the live command: {commands:?}"
+        );
+        assert!(
+            jumped,
+            "prompt jump could not reveal the live pwsh mark: {anchors:?}"
+        );
     }
 
     #[test]

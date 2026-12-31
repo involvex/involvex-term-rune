@@ -30,6 +30,7 @@ russh = "0.67"
 russh-sftp = "4"
 zeroize = "1"
 ureq = { version = "3", features = ["json", "rustls"] }
+sha2 = "0.11"
 
 [profile.rune-hot]
 inherits = "dev"

@@ -338,37 +338,86 @@ fn tab_color_swatches(s: &State, k: &Kit) -> El {
 fn update_banner(s: &State, k: &rune_kit::Kit) -> Option<El> {
     let banner = s.updates.banner.as_ref()?;
     let url = banner.html_url.clone();
+    let tag = banner.tag.clone();
+    let phase = s.updates.phase;
+    let label = match phase {
+        crate::updates_ui::UpdatePhase::Checking => {
+            format!("Checking for updates ({tag} is available)…")
+        }
+        crate::updates_ui::UpdatePhase::Downloading => {
+            format!("Downloading Involvex Term {tag}… verifying SHA-256")
+        }
+        crate::updates_ui::UpdatePhase::ReadyToInstall => {
+            format!("Involvex Term {tag} downloaded and SHA-256 verified")
+        }
+        crate::updates_ui::UpdatePhase::Installing => format!("Installing Involvex Term {tag}…"),
+        crate::updates_ui::UpdatePhase::Failed => {
+            format!("Involvex Term {tag} is available — download failed")
+        }
+        crate::updates_ui::UpdatePhase::Idle => {
+            format!("Involvex Term {} is available", banner.tag)
+        }
+    };
+    let mut bar = row()
+        .key("update-banner")
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .px(8.0)
+        .py(6.0)
+        .fill(k.c.layer_01)
+        .child(text(label).font(BODY_MEDIUM).color(k.c.text_base).grow(1.0));
+    if phase == crate::updates_ui::UpdatePhase::Failed
+        && let Some(status) = s.updates.status.as_deref()
+    {
+        bar = bar.child(
+            text(status)
+                .font(CAPTION)
+                .color(k.c.text_muted)
+                .key("update-status"),
+        );
+    }
+    if phase == crate::updates_ui::UpdatePhase::ReadyToInstall {
+        bar = bar.child(
+            Button::new("Install & restart")
+                .on_press(|st: &mut State, tx: &mut Tx| st.install_downloaded_update(tx))
+                .build(k)
+                .key("update-install"),
+        );
+    } else if cfg!(windows)
+        && banner.windows_update.is_some()
+        && !matches!(
+            phase,
+            crate::updates_ui::UpdatePhase::Checking
+                | crate::updates_ui::UpdatePhase::Downloading
+                | crate::updates_ui::UpdatePhase::Installing
+        )
+    {
+        bar = bar.child(
+            Button::new("Download update")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| st.start_update_download())
+                .build(k)
+                .key("update-download"),
+        );
+    }
     Some(
-        row()
-            .key("update-banner")
-            .w_full()
-            .gap(8.0)
-            .center_y()
-            .px(8.0)
-            .py(6.0)
-            .fill(k.c.layer_01)
-            .child(
-                text(format!("Involvex Term {} is available", banner.tag))
-                    .font(BODY_MEDIUM)
-                    .color(k.c.text_base)
-                    .grow(1.0),
-            )
-            .child(
-                Button::new("Open release")
-                    .variant(ButtonVariant::Ghost)
-                    .on_press(move |_st: &mut State, tx: &mut Tx| {
-                        let _ = tx.open_url(&url);
-                    })
-                    .build(k)
-                    .key("update-open"),
-            )
-            .child(
-                Button::new("Dismiss")
-                    .variant(ButtonVariant::Ghost)
-                    .on_press(|st: &mut State| st.dismiss_update_banner())
-                    .build(k)
-                    .key("update-dismiss"),
-            ),
+        bar.child(
+            Button::new("Open release")
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |_st: &mut State, tx: &mut Tx| {
+                    let _ = tx.open_url(&url);
+                })
+                .build(k)
+                .key("update-open"),
+        )
+        .child(
+            Button::new("Dismiss")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| st.dismiss_update_banner())
+                .build(k)
+                .key("update-dismiss"),
+        ),
     )
 }
 

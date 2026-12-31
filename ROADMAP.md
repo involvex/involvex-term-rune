@@ -4,7 +4,7 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 ## Now
 
-1. Tab management leftovers: drag reorder on the tab strip, and optional tab color (`color`)
+1. Optional tab color (`color`) on the tab strip
 2. Prompt marks and jump to previous/next command: parse OSC 133 and 633 A/B/C/D in the OSC intercept; `mark-prompt`, `prev-mark`, `next-mark` jump and highlight; command text keeps feeding shell memory
 3. Multi-line paste confirmation: when pasted text contains line breaks and bracketed paste is off (or `pasteWarn` is on), show a confirm dialog; bracketed paste stays unchanged
 4. OSC 52 clipboard: opt-in `terminal.osc52` setting with a size cap; store respects the copy ring, read requires a prompt gate, and it is off by default; unknown-key preservation keeps `settings.json` safe for Electron
@@ -19,10 +19,13 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 6. Plugin loader (Node embedding remains out of scope)
 7. Split the pane writer lock if echo still trails Windows Terminal after snapshot coalescing
 8. Share completion speech and sound: free announcement draft in SHARE.md
+9. Exact-rect tab drop hit-testing if mixed-width chips feel off after drag reorder
+10. Share tab drag reorder: free announcement draft in SHARE.md
 
 ## Done
 
-- [x] Tab management core: palette and chip right-click rename (`customTitle`), "Reset title", pin/unpin that blocks close, and move left/right with `Ctrl+Alt+Shift+Left` / `Ctrl+Alt+Shift+Right` plus palette. Drag reorder and tab color stay Now
+- [x] Tab drag reorder: drag a tab chip across the strip; the landing chip shows an accent border; order persists in `session.json`. Optional tab color stays Now
+- [x] Tab management core: palette and chip right-click rename (`customTitle`), "Reset title", pin/unpin that blocks close, and move left/right with `Ctrl+Alt+Shift+Left` / `Ctrl+Alt+Shift+Right` plus palette. Optional tab color stays Now
 - [x] Completion speech and sound: a background-pane BEL speaks `{tab} finished` when `terminal.completionSpeech` is on, and plays `terminal.completionSound` when the path is a supported audio file; badges stay independent
 - [x] Window geometry persistence: save and restore `window.x` / `window.y` / width / height / maximized from Rune placement events, debounced into `settings.json`; re-clamp to a visible work area on restore and when a monitor disappears; unset `x` / `y` keeps the work-area fallback
 - [x] Check for updates (check only): `Ctrl+Shift+U`, palette, and Settings query GitHub Releases `tag_name` and show a non-blocking banner/link when newer; startup honours `window.checkUpdatesOnStartup`; no download or install

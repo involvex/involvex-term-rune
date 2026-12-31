@@ -1,15 +1,15 @@
-use rune::{Color, El, row, text};
+use rune::{Color, Drag, El, Phase, Tx, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 use session::{TabState, tab_is_pinned};
 
 use super::{
-    BODY, EMPHASIZED, RADIUS_ROW, ROW_PX, TAB_CHIP_H, TAB_CHIP_MAX_W, TAB_TITLE_MAX_W, TABBAR_H,
-    selected_fill,
+    BODY, EMPHASIZED, RADIUS_ROW, ROW_PX, TAB_CHIP_H, TAB_CHIP_MAX_W, TAB_CLOSE_HIT, TAB_STRIP_GAP,
+    TAB_TITLE_MAX_W, TABBAR_H, selected_fill,
 };
-use crate::State;
+use crate::{State, TabDrag, tab_drop_target};
 
 pub fn tab_bar(k: &Kit, s: &State) -> El {
-    let mut chips = row().gap(4.0).center_y().h(TAB_CHIP_H);
+    let mut chips = row().gap(TAB_STRIP_GAP).center_y().h(TAB_CHIP_H);
     for (i, tab) in s.tabs.iter().enumerate() {
         chips = chips.child(tab_chip(k, tab, i, s.active_tab == i, s));
     }
@@ -113,6 +113,11 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
     let pinned = tab_is_pinned(tab);
     let close_idx = index;
     let rename_idx = index;
+    let drag_idx = index;
+    let drop_here = s
+        .tab_drag
+        .as_ref()
+        .is_some_and(|d| d.target == index && d.from != index);
     let mut label = format!("Tab {title}");
     if pinned {
         label.push_str(", pinned");
@@ -143,7 +148,13 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
         })
         .on_secondary_press_local(move |st: &mut State, _p, _tx| {
             st.open_rename_tab(rename_idx);
+        })
+        .on_drag(move |st: &mut State, drag: &mut Drag, _tx: &mut Tx| {
+            tab_chip_drag(st, drag_idx, pinned, drag);
         });
+    if drop_here {
+        chip = chip.border(1.0, k.c.text_accent);
+    }
     if pinned {
         chip = chip.child(text("◆").font(BODY).color(k.c.text_accent).label("Pinned"));
     }
@@ -174,6 +185,46 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
         );
     }
     chip
+}
+
+fn tab_chip_drag(st: &mut State, index: usize, pinned: bool, drag: &Drag) {
+    match drag.phase {
+        Phase::Down => {
+            if index >= st.tabs.len() {
+                return;
+            }
+            if !pinned && drag.start_x > drag.w - TAB_CLOSE_HIT {
+                return;
+            }
+            st.tab_drag = Some(TabDrag {
+                from: index,
+                dx: 0.0,
+                target: index,
+            });
+        }
+        Phase::Move | Phase::Up => {
+            let Some(mut active) = st.tab_drag.clone() else {
+                return;
+            };
+            if active.from != index {
+                return;
+            }
+            active.dx = drag.dx;
+            active.target =
+                tab_drop_target(active.from, drag.dx, drag.w, st.tabs.len(), TAB_STRIP_GAP);
+            if matches!(drag.phase, Phase::Move) {
+                st.tab_drag = Some(active);
+                return;
+            }
+            st.tab_drag = None;
+            if drag.cancelled() || drag.escaped {
+                return;
+            }
+            if active.target != active.from {
+                st.move_tab_to(active.from, active.target);
+            }
+        }
+    }
 }
 
 fn tab_title(s: &State, index: usize, tab: &TabState, selected: bool) -> String {

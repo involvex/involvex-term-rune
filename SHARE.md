@@ -1,10 +1,10 @@
 # Share draft
 
 ## Audience
-People who leave long builds in a background tab and want the terminal to say or play when that pane finishes.
+People who keep several shells open and want to rearrange tabs by dragging them.
 
 ## Announcement
-Involvex Term’s Rune desktop can now speak and play a sound when a background pane rings BEL. Speech is opt-in under Settings → Terminal and says the tab title plus “finished”. A custom completion sound path accepts wav, mp3, ogg, m4a, aac, webm, and flac. Tab badges stay independent of those two options. Repo: https://github.com/involvex/involvex-term-rune
+Involvex Term’s Rune desktop can now reorder tabs by dragging a chip on the tab strip. The landing chip shows an accent border while you drag, Escape cancels the drop, and the new order is saved in the session. Clicking a chip still selects it, and the close control does not start a drag. Optional tab color is still open. Repo: https://github.com/involvex/involvex-term-rune
 
 ## Free channels (pick one)
 - GitHub README / Discussions / release notes

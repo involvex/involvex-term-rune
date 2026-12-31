@@ -566,6 +566,8 @@ pub struct State {
     cursor_blink_tick: f64,
     pub term_menu: Option<TermMenu>,
     pub split_drag: Option<SplitDrag>,
+    /// In-progress tab-chip drag. Order changes only on a successful drop.
+    pub tab_drag: Option<TabDrag>,
     pub split_sizes: std::collections::HashMap<String, (f32, f32)>,
     pub pane_pixels: std::collections::HashMap<String, (f32, f32)>,
     pub pane_focus_pending: bool,
@@ -599,6 +601,37 @@ pub struct SplitDrag {
     pub split_id: String,
     pub start_ratio: f64,
     pub vertical: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TabDrag {
+    pub from: usize,
+    pub dx: f32,
+    pub target: usize,
+}
+
+/// Slot a dragged tab would occupy after `dx` points of travel.
+/// Pitch is the dragged chip's width plus the strip gap.
+pub fn tab_drop_target(from: usize, dx: f32, chip_w: f32, count: usize, gap: f32) -> usize {
+    if count <= 1 {
+        return 0;
+    }
+    let from = from.min(count - 1);
+    let pitch = (chip_w.max(0.0) + gap.max(0.0)).max(1.0);
+    let steps = (dx / pitch).round() as i32;
+    (from as i32 + steps).clamp(0, (count - 1) as i32) as usize
+}
+
+fn remap_tab_index(index: usize, from: usize, to: usize) -> usize {
+    if index == from {
+        to
+    } else if from < to && index > from && index <= to {
+        index - 1
+    } else if to < from && index >= to && index < from {
+        index + 1
+    } else {
+        index
+    }
 }
 
 impl Default for State {
@@ -728,6 +761,7 @@ impl Default for State {
             cursor_blink_tick: 0.0,
             term_menu: None,
             split_drag: None,
+            tab_drag: None,
             split_sizes: std::collections::HashMap::new(),
             pane_pixels: std::collections::HashMap::new(),
             pane_focus_pending: true,
@@ -2165,18 +2199,26 @@ impl State {
         if to < 0 || to >= self.tabs.len() as i32 {
             return;
         }
-        let to = to as usize;
-        self.tabs.swap(from, to);
-        self.active_tab = to;
-        if self.rename_tab == Some(from) {
-            self.rename_tab = Some(to);
-        } else if self.rename_tab == Some(to) {
-            self.rename_tab = Some(from);
+        self.move_tab_to(from, to as usize);
+    }
+
+    /// Move the tab at `from` so it lands at `to`. No-op when the indices match or are out of range.
+    pub fn move_tab_to(&mut self, from: usize, to: usize) {
+        if from == to {
+            return;
         }
-        if self.pending_close_tab == Some(from) {
-            self.pending_close_tab = Some(to);
-        } else if self.pending_close_tab == Some(to) {
-            self.pending_close_tab = Some(from);
+        let len = self.tabs.len();
+        if from >= len || to >= len {
+            return;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active_tab = remap_tab_index(self.active_tab, from, to);
+        if let Some(rename) = self.rename_tab {
+            self.rename_tab = Some(remap_tab_index(rename, from, to));
+        }
+        if let Some(pending) = self.pending_close_tab {
+            self.pending_close_tab = Some(remap_tab_index(pending, from, to));
         }
         self.persist_session();
     }
@@ -3287,6 +3329,194 @@ mod tests {
         let loaded = session::load_session(&path);
         assert_eq!(loaded.tabs[1].title, "one");
         assert_eq!(loaded.tabs[2].title, "three");
+    }
+
+    #[test]
+    fn tab_drop_target_rounds_travel_and_clamps_to_the_strip() {
+        assert_eq!(tab_drop_target(0, 0.0, 80.0, 4, 4.0), 0);
+        assert_eq!(tab_drop_target(0, 42.0, 80.0, 4, 4.0), 1);
+        assert_eq!(tab_drop_target(0, 84.0, 80.0, 4, 4.0), 1);
+        assert_eq!(tab_drop_target(0, 126.0, 80.0, 4, 4.0), 2);
+        assert_eq!(tab_drop_target(2, -84.0, 80.0, 4, 4.0), 1);
+        assert_eq!(tab_drop_target(0, 10_000.0, 80.0, 4, 4.0), 3);
+        assert_eq!(tab_drop_target(3, -10_000.0, 80.0, 4, 4.0), 0);
+        assert_eq!(tab_drop_target(0, 40.0, 80.0, 1, 4.0), 0);
+    }
+
+    #[test]
+    fn move_tab_to_reorders_and_keeps_the_active_tab() {
+        let session = IsolatedSession::start();
+        let path = session.path();
+        let mut state = State::default();
+        isolate_tabs(
+            &mut state,
+            vec![
+                tab("one", "pane-a"),
+                tab("two", "pane-b"),
+                tab("three", "pane-c"),
+            ],
+            0,
+        );
+
+        state.move_tab_to(0, 2);
+        assert_eq!(
+            state
+                .tabs
+                .iter()
+                .map(|t| t.title.as_str())
+                .collect::<Vec<_>>(),
+            ["two", "three", "one"]
+        );
+        assert_eq!(state.active_tab, 2);
+        assert_eq!(state.focused_pane.as_deref(), Some("pane-a"));
+
+        state.select_tab(0);
+        state.move_tab_to(2, 0);
+        assert_eq!(
+            state
+                .tabs
+                .iter()
+                .map(|t| t.title.as_str())
+                .collect::<Vec<_>>(),
+            ["one", "two", "three"]
+        );
+        assert_eq!(state.active_tab, 1);
+        assert_eq!(state.focused_pane.as_deref(), Some("pane-b"));
+
+        state.move_tab_to(1, 1);
+        state.move_tab_to(9, 0);
+        state.move_tab_to(0, 9);
+        assert_eq!(
+            state
+                .tabs
+                .iter()
+                .map(|t| t.title.as_str())
+                .collect::<Vec<_>>(),
+            ["one", "two", "three"]
+        );
+
+        let loaded = session::load_session(&path);
+        assert_eq!(loaded.tabs[0].title, "one");
+        assert_eq!(loaded.tabs[1].title, "two");
+        assert_eq!(loaded.tabs[2].title, "three");
+    }
+
+    #[test]
+    fn move_tab_to_remaps_rename_and_pending_close() {
+        let _session = IsolatedSession::start();
+        let mut state = State::default();
+        isolate_tabs(
+            &mut state,
+            vec![
+                tab("one", "pane-a"),
+                tab("two", "pane-b"),
+                tab("three", "pane-c"),
+            ],
+            1,
+        );
+        state.rename_tab = Some(1);
+        state.pending_close_tab = Some(2);
+
+        state.move_tab_to(0, 2);
+        assert_eq!(state.active_tab, 0);
+        assert_eq!(state.rename_tab, Some(0));
+        assert_eq!(state.pending_close_tab, Some(1));
+        assert_eq!(state.tabs[0].title, "two");
+        assert_eq!(state.tabs[2].title, "one");
+    }
+
+    fn tab_rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect
+    }
+
+    #[test]
+    fn dragging_a_tab_reorders_and_a_click_still_selects() {
+        let session = IsolatedSession::start();
+        let path = session.path();
+        let mut state = State::default();
+        isolate_tabs(
+            &mut state,
+            vec![
+                tab("one", "pane-a"),
+                tab("two", "pane-b"),
+                tab("three", "pane-c"),
+            ],
+            0,
+        );
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+
+        let one = tab_rect(&rt, "tab-0");
+        let three = tab_rect(&rt, "tab-2");
+        let start = (one[0] + one[2] * 0.5, one[1] + one[3] * 0.5);
+        let end = (three[0] + three[2] * 0.5, start.1);
+        rt.pointer_down(start.0, start.1);
+        rt.pointer_move(end.0, end.1);
+        rt.frame(0.0);
+        assert_eq!(rt.state.tabs[0].title, "one");
+        assert!(rt.state.tab_drag.is_some());
+        rt.pointer_up(end.0, end.1);
+        rt.frame(0.0);
+        assert!(rt.state.tab_drag.is_none());
+        assert_eq!(
+            rt.state
+                .tabs
+                .iter()
+                .map(|t| t.title.as_str())
+                .collect::<Vec<_>>(),
+            ["two", "three", "one"]
+        );
+        let loaded = session::load_session(&path);
+        assert_eq!(loaded.tabs[2].title, "one");
+
+        let two = tab_rect(&rt, "tab-0");
+        let click = (two[0] + two[2] * 0.35, two[1] + two[3] * 0.5);
+        rt.pointer_down(click.0, click.1);
+        rt.pointer_up(click.0, click.1);
+        rt.frame(0.0);
+        assert_eq!(rt.state.active_tab, 0);
+        assert_eq!(rt.state.tabs[0].title, "two");
+    }
+
+    #[test]
+    fn cancelled_tab_drag_and_close_zone_leave_order_unchanged() {
+        let _session = IsolatedSession::start();
+        let mut state = State::default();
+        isolate_tabs(
+            &mut state,
+            vec![
+                tab("one", "pane-a"),
+                tab("two", "pane-b"),
+                tab("three", "pane-c"),
+            ],
+            0,
+        );
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+
+        let one = tab_rect(&rt, "tab-0");
+        let three = tab_rect(&rt, "tab-2");
+        let start = (one[0] + one[2] * 0.5, one[1] + one[3] * 0.5);
+        let end = (three[0] + three[2] * 0.5, start.1);
+        rt.pointer_down(start.0, start.1);
+        rt.pointer_move(end.0, end.1);
+        rt.cancel_pointer();
+        rt.frame(0.0);
+        assert!(rt.state.tab_drag.is_none());
+        assert_eq!(rt.state.tabs[0].title, "one");
+        assert_eq!(rt.state.tabs[2].title, "three");
+
+        let close = (one[0] + one[2] - 6.0, one[1] + one[3] * 0.5);
+        rt.pointer_down(close.0, close.1);
+        rt.pointer_move(end.0, end.1);
+        rt.pointer_up(end.0, end.1);
+        rt.frame(0.0);
+        assert_eq!(rt.state.tabs.len(), 3);
+        assert_eq!(rt.state.tabs[0].title, "one");
     }
 
     #[test]

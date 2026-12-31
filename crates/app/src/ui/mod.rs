@@ -30,6 +30,10 @@ pub const TABBAR_H: f32 = 50.0;
 pub const TAB_CHIP_H: f32 = 32.0;
 pub const TAB_CHIP_MAX_W: f32 = 188.0;
 pub const TAB_TITLE_MAX_W: f32 = 132.0;
+/// Gap between tab chips; also the extra pitch used when mapping drag travel to a slot.
+pub const TAB_STRIP_GAP: f32 = 4.0;
+/// Right-edge hit zone of an unpinned chip. Presses here close the tab instead of dragging it.
+pub const TAB_CLOSE_HIT: f32 = 22.0;
 pub const FIND_BAR_H: f32 = 40.0;
 pub const FOOTER_H: f32 = 28.0;
 pub const HAIRLINE_H: f32 = 1.0;

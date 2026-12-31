@@ -1,7 +1,7 @@
 //! Hot-patchable shell. Prefer editing function bodies under `rune dev`.
 
 use rune::{Cx, El, Key, KeyEvent, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog};
+use rune_kit::{Button, ButtonVariant, Dialog, Field, Kit, TextInput};
 
 const FONT_BANNER: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
 
@@ -52,6 +52,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     ),
             )
             .build(k, &mut layer);
+    }
+    if s.rename_tab.is_some() {
+        mount_rename_dialog(s, k, &mut layer);
     }
 
     let title_strip = el()
@@ -116,6 +119,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         if st.settings_open
             || st.palette_open
             || st.find_open
+            || st.rename_tab.is_some()
             || st.ssh.connect_open
             || st.ssh.explorer.open
             || !st.ssh.prompts.is_empty()
@@ -126,6 +130,50 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             grid::paste_into(st, &id, text);
         }
     })
+}
+
+fn mount_rename_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let body = col().key("rename-tab-body").w_full().gap(8.0).child(
+        Field::new()
+            .label("Tab title")
+            .control(
+                TextInput::new(&s.edit_tab_title)
+                    .label("Tab title")
+                    .width(None)
+                    .autofocus()
+                    .select_all_on_focus(true)
+                    .on_edit(|st: &mut State| &mut st.edit_tab_title)
+                    .build(k)
+                    .key("rename-tab-input"),
+            )
+            .build(k),
+    );
+    let footer = row()
+        .w_full()
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| st.cancel_rename_tab())
+                .build(k)
+                .key("rename-tab-cancel"),
+        )
+        .child(
+            Button::new("Rename")
+                .on_press(|st: &mut State| st.confirm_rename_tab())
+                .build(k)
+                .key("rename-tab-ok"),
+        );
+    Dialog::new("rename-tab", "Rename tab")
+        .description("Leave the title empty to restore the shell title.")
+        .open(true)
+        .width(420.0)
+        .body_padded(true)
+        .on_close(|st: &mut State| st.cancel_rename_tab())
+        .child(body)
+        .footer(footer)
+        .build(k, layer);
 }
 
 fn update_banner(s: &State, k: &rune_kit::Kit) -> Option<El> {
@@ -173,6 +221,16 @@ fn global_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(ev.key, Key::Escape) && s.pending_close_tab.is_some() {
         s.cancel_close_tab();
         return true;
+    }
+    if s.rename_tab.is_some() {
+        if matches!(ev.key, Key::Escape) {
+            s.cancel_rename_tab();
+            return true;
+        }
+        if matches!(ev.key, Key::Enter) {
+            s.confirm_rename_tab();
+            return true;
+        }
     }
     if palette::palette_keys(s, ev, tx) {
         return true;

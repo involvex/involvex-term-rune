@@ -494,6 +494,8 @@ pub fn default_hotkeys() -> Hotkeys {
         ("focus-prev-pane", "Ctrl+Alt+Left"),
         ("resize-split-grow", "Ctrl+Alt+="),
         ("resize-split-shrink", "Ctrl+Alt+-"),
+        ("move-tab-left", "Ctrl+Alt+Shift+Left"),
+        ("move-tab-right", "Ctrl+Alt+Shift+Right"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))

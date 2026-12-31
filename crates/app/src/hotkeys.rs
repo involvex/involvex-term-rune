@@ -33,6 +33,8 @@ pub const HOTKEY_ACTIONS: &[(&str, &str)] = &[
     ("focus-prev-pane", "Focus previous pane"),
     ("resize-split-grow", "Grow focused pane"),
     ("resize-split-shrink", "Shrink focused pane"),
+    ("move-tab-left", "Move tab left"),
+    ("move-tab-right", "Move tab right"),
 ];
 
 pub fn electron_to_accel(spec: &str) -> String {
@@ -225,6 +227,8 @@ pub fn dispatch(s: &mut State, ev: &KeyEvent) -> bool {
         "focus-prev-pane" => s.focus_prev_pane(),
         "resize-split-grow" => s.resize_focused_split(1),
         "resize-split-shrink" => s.resize_focused_split(-1),
+        "move-tab-left" => s.move_tab(-1),
+        "move-tab-right" => s.move_tab(1),
         "check-updates" => s.check_for_updates(),
         // Persist-only actions: consume the chord so it does not reach the shell.
         "mark-prompt" | "prev-mark" | "next-mark" => {}
@@ -370,5 +374,64 @@ mod tests {
             matched_action(&state, &ev(Key::Command('-'), ctrl)).as_deref(),
             Some("zoom-out")
         );
+    }
+
+    #[test]
+    fn move_tab_chords_match_and_do_not_steal_shell_or_pane_focus() {
+        let mut state = crate::State {
+            bootstrapped: true,
+            ..crate::State::default()
+        };
+        state.settings.hotkeys = session::default_hotkeys();
+        let ctrl_alt_shift = Mods {
+            cmd: true,
+            ctrl: true,
+            alt: true,
+            shift: true,
+            ..Mods::NONE
+        };
+        let ctrl_alt = Mods {
+            cmd: true,
+            ctrl: true,
+            alt: true,
+            ..Mods::NONE
+        };
+        let ctrl_shift = Mods {
+            cmd: true,
+            ctrl: true,
+            shift: true,
+            ..Mods::NONE
+        };
+        let ctrl = Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::NONE
+        };
+        assert!(hotkey_matches(
+            &ev(Key::Left, ctrl_alt_shift),
+            "Ctrl+Alt+Shift+Left"
+        ));
+        assert!(hotkey_matches(
+            &ev(Key::Right, ctrl_alt_shift),
+            "Ctrl+Alt+Shift+Right"
+        ));
+        assert_eq!(
+            matched_action(&state, &ev(Key::Left, ctrl_alt_shift)).as_deref(),
+            Some("move-tab-left")
+        );
+        assert_eq!(
+            matched_action(&state, &ev(Key::Right, ctrl_alt_shift)).as_deref(),
+            Some("move-tab-right")
+        );
+        assert_eq!(
+            matched_action(&state, &ev(Key::Left, ctrl_alt)).as_deref(),
+            Some("focus-prev-pane")
+        );
+        assert!(!chrome_owns(&state, &ev(Key::Left, ctrl)));
+        assert!(!chrome_owns(&state, &ev(Key::Right, ctrl)));
+        assert!(!chrome_owns(&state, &ev(Key::Left, ctrl_shift)));
+        assert!(!chrome_owns(&state, &ev(Key::Right, ctrl_shift)));
+        assert!(!shell_reserved(&ev(Key::Left, ctrl_alt_shift)));
+        assert!(!shell_reserved(&ev(Key::Right, ctrl_alt_shift)));
     }
 }

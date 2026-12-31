@@ -376,6 +376,35 @@ pub struct TabState {
     pub root: PaneNode,
 }
 
+/// True when a tab is pinned and must not be closed until unpinned.
+pub fn tab_is_pinned(tab: &TabState) -> bool {
+    tab.pinned == Some(true)
+}
+
+/// Longest custom tab title stored in `session.json`.
+pub const MAX_CUSTOM_TITLE_CHARS: usize = 128;
+
+/// Trim, drop control characters, and cap a user-entered tab title.
+/// Empty input clears the custom title so the shell/profile title shows again.
+pub fn sanitize_custom_title(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    for ch in raw.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        out.push(ch);
+        if out.chars().count() >= MAX_CUSTOM_TITLE_CHARS {
+            break;
+        }
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 pub const SESSION_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -504,6 +533,37 @@ mod tests {
         let back: SessionState = serde_json::from_str(&j).unwrap();
         assert_eq!(back.version, 1);
         assert_eq!(back.tabs.len(), 1);
+    }
+
+    #[test]
+    fn custom_title_and_pinned_round_trip() {
+        let state = SessionState {
+            version: SESSION_SCHEMA_VERSION,
+            tabs: vec![TabState {
+                title: "Shell".into(),
+                custom_title: Some("deploy".into()),
+                pinned: Some(true),
+                color: None,
+                root: PaneNode::leaf("p1"),
+            }],
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(json.contains("\"customTitle\":\"deploy\""));
+        assert!(json.contains("\"pinned\":true"));
+        let back: SessionState = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.tabs[0].custom_title.as_deref(), Some("deploy"));
+        assert!(tab_is_pinned(&back.tabs[0]));
+    }
+
+    #[test]
+    fn sanitize_custom_title_trims_and_caps() {
+        assert_eq!(sanitize_custom_title("  build  ").as_deref(), Some("build"));
+        assert_eq!(sanitize_custom_title("\n\t"), None);
+        assert_eq!(sanitize_custom_title(""), None);
+        let long = "x".repeat(MAX_CUSTOM_TITLE_CHARS + 8);
+        let capped = sanitize_custom_title(&long).expect("capped");
+        assert_eq!(capped.chars().count(), MAX_CUSTOM_TITLE_CHARS);
+        assert_eq!(sanitize_custom_title("a\u{0007}b").as_deref(), Some("ab"));
     }
 
     #[test]

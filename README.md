@@ -29,6 +29,7 @@ Desktop-first MVP:
 - Shell titles: OSC 0/2 update the tab label (custom title still wins) and the window title follows the focused pane
 - Bell badges: a background pane BEL marks its tab when Settings → Terminal completion toast is on; focusing the tab clears the badge
 - Completion speech and sound: Settings → Terminal can speak `{tab} finished` and play a local audio file when a background pane bells
+- Tab management: rename from the palette or by right-clicking a tab chip, Reset title, pin/unpin (pinned tabs cannot be closed), and move left/right (`Ctrl+Alt+Shift+Left` / `Ctrl+Alt+Shift+Right` or palette)
 
 Not yet: Store full-package MSIX, Node plugins, updater download/install.
 

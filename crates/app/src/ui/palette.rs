@@ -35,6 +35,40 @@ pub fn catalog(s: &State) -> Vec<PaletteItem> {
             PaletteAction::CloseTab,
         ),
         item(
+            "cmd:rename-tab",
+            "Rename tab…",
+            "tab",
+            PaletteAction::RenameTab,
+        ),
+        item(
+            "cmd:reset-tab-title",
+            "Reset title",
+            "tab",
+            PaletteAction::ResetTabTitle,
+        ),
+        item(
+            "cmd:pin-tab",
+            if s.tab_is_pinned(s.active_tab) {
+                "Unpin tab"
+            } else {
+                "Pin tab"
+            },
+            "tab",
+            PaletteAction::TogglePinTab,
+        ),
+        item(
+            "cmd:move-tab-left",
+            "Move tab left",
+            hotkey_hint(s, "move-tab-left", "Ctrl+Alt+Shift+Left"),
+            PaletteAction::MoveTabLeft,
+        ),
+        item(
+            "cmd:move-tab-right",
+            "Move tab right",
+            hotkey_hint(s, "move-tab-right", "Ctrl+Alt+Shift+Right"),
+            PaletteAction::MoveTabRight,
+        ),
+        item(
             "cmd:split-pane",
             "Split pane horizontally",
             hotkey_hint(s, "split-pane", "Shift+Alt+D"),

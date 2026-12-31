@@ -110,6 +110,11 @@ pub struct PaletteItem {
 pub enum PaletteAction {
     NewTab,
     CloseTab,
+    RenameTab,
+    ResetTabTitle,
+    TogglePinTab,
+    MoveTabLeft,
+    MoveTabRight,
     SplitH,
     SplitV,
     ClosePane,
@@ -565,6 +570,9 @@ pub struct State {
     pub pane_pixels: std::collections::HashMap<String, (f32, f32)>,
     pub pane_focus_pending: bool,
     pub pending_close_tab: Option<usize>,
+    /// Tab index whose rename dialog is open. `None` when the dialog is closed.
+    pub rename_tab: Option<usize>,
+    pub edit_tab_title: TextEdit,
     pub(crate) window_fitted: bool,
     pub(crate) geometry_dirty: bool,
     pub(crate) geometry_dirty_at: Option<f64>,
@@ -724,6 +732,8 @@ impl Default for State {
             pane_pixels: std::collections::HashMap::new(),
             pane_focus_pending: true,
             pending_close_tab: None,
+            rename_tab: None,
+            edit_tab_title: TextEdit::new(""),
             window_fitted: false,
             geometry_dirty: false,
             geometry_dirty_at: None,
@@ -1149,6 +1159,11 @@ impl State {
             PaletteAction::NewTab => self.new_tab(),
             PaletteAction::NewTabIn(dir) => self.new_tab_in(Some(dir.as_str())),
             PaletteAction::CloseTab => self.close_tab(self.active_tab),
+            PaletteAction::RenameTab => self.open_rename_tab(self.active_tab),
+            PaletteAction::ResetTabTitle => self.reset_tab_title(self.active_tab),
+            PaletteAction::TogglePinTab => self.toggle_pin_tab(self.active_tab),
+            PaletteAction::MoveTabLeft => self.move_tab(-1),
+            PaletteAction::MoveTabRight => self.move_tab(1),
             PaletteAction::SplitH => self.split_focused(SplitDir::Horizontal),
             PaletteAction::SplitV => self.split_focused(SplitDir::Vertical),
             PaletteAction::ClosePane => self.close_focused_pane(),
@@ -1806,11 +1821,45 @@ impl State {
         let _ = session::save_shell_memory(&session::shell_memory_path(), &self.shell_memory);
     }
 
+    pub fn tab_is_pinned(&self, index: usize) -> bool {
+        self.tabs.get(index).is_some_and(session::tab_is_pinned)
+    }
+
+    /// Visible chip title: custom title, then OSC/shell title, then the stored profile title.
+    pub fn tab_display_title(&self, index: usize) -> String {
+        let Some(tab) = self.tabs.get(index) else {
+            return String::new();
+        };
+        if let Some(custom) = tab.custom_title.as_deref().filter(|t| !t.is_empty()) {
+            return custom.to_string();
+        }
+        if index == self.active_tab
+            && let Some(id) = self.focused_pane_id()
+            && collect_leaves(&tab.root)
+                .into_iter()
+                .any(|node| matches!(node, PaneNode::Leaf { pane_id, .. } if pane_id == &id))
+            && let Some(title) = self.hub.get(&id).and_then(|p| p.shell_title())
+        {
+            return title;
+        }
+        for node in collect_leaves(&tab.root) {
+            if let PaneNode::Leaf { pane_id, .. } = node
+                && let Some(title) = self.hub.get(pane_id).and_then(|p| p.shell_title())
+            {
+                return title;
+            }
+        }
+        tab.title.clone()
+    }
+
     pub fn close_tab(&mut self, index: usize) {
         if self.tabs.len() <= 1 {
             return;
         }
         if index >= self.tabs.len() {
+            return;
+        }
+        if self.tab_is_pinned(index) {
             return;
         }
         if self.settings.tabs.confirm_close && self.pending_close_tab.is_none() {
@@ -1838,7 +1887,17 @@ impl State {
         if index >= self.tabs.len() {
             return;
         }
+        if self.tab_is_pinned(index) {
+            return;
+        }
         let tab = self.tabs.remove(index);
+        if self.rename_tab == Some(index) {
+            self.cancel_rename_tab();
+        } else if let Some(rename) = self.rename_tab
+            && rename > index
+        {
+            self.rename_tab = Some(rename - 1);
+        }
         for leaf in session::collect_leaves(&tab.root) {
             if let PaneNode::Leaf { pane_id, .. } = leaf {
                 self.bell_panes.remove(pane_id);
@@ -2045,6 +2104,81 @@ impl State {
         let n = self.tabs.len() as i32;
         let next = (self.active_tab as i32 + dir).rem_euclid(n) as usize;
         self.select_tab(next);
+    }
+
+    pub fn open_rename_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let current = self.tab_display_title(index);
+        self.select_tab(index);
+        self.edit_tab_title = TextEdit::new(current);
+        self.rename_tab = Some(index);
+    }
+
+    pub fn cancel_rename_tab(&mut self) {
+        self.rename_tab = None;
+        self.edit_tab_title = TextEdit::new("");
+    }
+
+    pub fn confirm_rename_tab(&mut self) {
+        let Some(index) = self.rename_tab else {
+            return;
+        };
+        let title = self.edit_tab_title.text.clone();
+        self.cancel_rename_tab();
+        self.set_tab_custom_title(index, &title);
+    }
+
+    pub fn reset_tab_title(&mut self, index: usize) {
+        self.set_tab_custom_title(index, "");
+    }
+
+    fn set_tab_custom_title(&mut self, index: usize, raw: &str) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        tab.custom_title = session::sanitize_custom_title(raw);
+        self.persist_session();
+        self.request_status_refresh(false);
+    }
+
+    pub fn toggle_pin_tab(&mut self, index: usize) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        if session::tab_is_pinned(tab) {
+            tab.pinned = None;
+        } else {
+            tab.pinned = Some(true);
+        }
+        self.persist_session();
+    }
+
+    /// Move the active tab one slot. Edges stay put; the focused pane follows.
+    pub fn move_tab(&mut self, dir: i32) {
+        if self.tabs.len() <= 1 {
+            return;
+        }
+        let from = self.active_tab;
+        let to = from as i32 + dir;
+        if to < 0 || to >= self.tabs.len() as i32 {
+            return;
+        }
+        let to = to as usize;
+        self.tabs.swap(from, to);
+        self.active_tab = to;
+        if self.rename_tab == Some(from) {
+            self.rename_tab = Some(to);
+        } else if self.rename_tab == Some(to) {
+            self.rename_tab = Some(from);
+        }
+        if self.pending_close_tab == Some(from) {
+            self.pending_close_tab = Some(to);
+        } else if self.pending_close_tab == Some(to) {
+            self.pending_close_tab = Some(from);
+        }
+        self.persist_session();
     }
 
     pub fn duplicate_tab(&mut self) {
@@ -2997,6 +3131,204 @@ mod tests {
         match node {
             PaneNode::Split { ratio, .. } => Some(*ratio),
             PaneNode::Leaf { .. } => None,
+        }
+    }
+
+    fn tab(title: &str, pane: &str) -> session::TabState {
+        session::TabState {
+            title: title.into(),
+            custom_title: None,
+            pinned: None,
+            color: None,
+            root: PaneNode::leaf(pane),
+        }
+    }
+
+    fn isolate_tabs(state: &mut State, tabs: Vec<session::TabState>, active: usize) {
+        state.bootstrapped = true;
+        state.spawn_cli_panes = false;
+        state.tabs = tabs;
+        state.active_tab = active;
+        state.focused_pane = state
+            .tabs
+            .get(active)
+            .map(|t| first_leaf_id(&t.root).to_string());
+        state.pane_focus_pending = true;
+    }
+
+    #[test]
+    fn rename_and_reset_tab_title_persist() {
+        let path = session_path();
+        let backup = std::fs::read(&path).ok();
+        let mut state = State::default();
+        isolate_tabs(&mut state, vec![tab("pwsh", "pane-a")], 0);
+
+        state.open_rename_tab(0);
+        assert_eq!(state.rename_tab, Some(0));
+        assert_eq!(state.edit_tab_title.text, "pwsh");
+        state.edit_tab_title = TextEdit::new("  deploy  ");
+        state.confirm_rename_tab();
+        assert_eq!(state.tabs[0].custom_title.as_deref(), Some("deploy"));
+        assert!(state.rename_tab.is_none());
+
+        let loaded = session::load_session(&path);
+        assert_eq!(loaded.tabs[0].custom_title.as_deref(), Some("deploy"));
+
+        state.open_rename_tab(0);
+        state.edit_tab_title = TextEdit::new("   ");
+        state.confirm_rename_tab();
+        assert!(state.tabs[0].custom_title.is_none());
+
+        state.open_rename_tab(0);
+        state.edit_tab_title = TextEdit::new("build");
+        state.confirm_rename_tab();
+        state.reset_tab_title(0);
+        assert!(state.tabs[0].custom_title.is_none());
+        let loaded = session::load_session(&path);
+        assert!(loaded.tabs[0].custom_title.is_none());
+
+        match backup {
+            Some(bytes) => {
+                let _ = std::fs::write(&path, bytes);
+            }
+            None => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+
+    #[test]
+    fn pinned_tab_refuses_close_including_confirm_path() {
+        let path = session_path();
+        let backup = std::fs::read(&path).ok();
+        let mut state = State::default();
+        isolate_tabs(
+            &mut state,
+            vec![tab("one", "pane-a"), tab("two", "pane-b")],
+            0,
+        );
+        state.settings.tabs.confirm_close = true;
+
+        state.toggle_pin_tab(0);
+        assert!(state.tab_is_pinned(0));
+        state.close_tab(0);
+        assert!(state.pending_close_tab.is_none());
+        assert_eq!(state.tabs.len(), 2);
+
+        state.toggle_pin_tab(0);
+        state.close_tab(0);
+        assert_eq!(state.pending_close_tab, Some(0));
+        state.toggle_pin_tab(0);
+        state.confirm_close_tab();
+        assert_eq!(
+            state.tabs.len(),
+            2,
+            "pin after confirm must still block close"
+        );
+        assert!(state.pending_close_tab.is_none());
+
+        state.toggle_pin_tab(0);
+        assert!(!state.tab_is_pinned(0));
+        let loaded = session::load_session(&path);
+        assert!(loaded.tabs[0].pinned.is_none());
+
+        match backup {
+            Some(bytes) => {
+                let _ = std::fs::write(&path, bytes);
+            }
+            None => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+
+    #[test]
+    fn move_tab_stops_at_edges_and_keeps_the_active_tab() {
+        let path = session_path();
+        let backup = std::fs::read(&path).ok();
+        let mut state = State::default();
+        isolate_tabs(
+            &mut state,
+            vec![
+                tab("one", "pane-a"),
+                tab("two", "pane-b"),
+                tab("three", "pane-c"),
+            ],
+            0,
+        );
+
+        state.move_tab(-1);
+        assert_eq!(state.active_tab, 0);
+        assert_eq!(state.tabs[0].title, "one");
+
+        state.move_tab(1);
+        assert_eq!(state.active_tab, 1);
+        assert_eq!(state.tabs[1].title, "one");
+        assert_eq!(state.focused_pane.as_deref(), Some("pane-a"));
+
+        state.select_tab(2);
+        state.move_tab(1);
+        assert_eq!(state.active_tab, 2);
+        assert_eq!(state.tabs[2].title, "three");
+
+        let loaded = session::load_session(&path);
+        assert_eq!(loaded.tabs[1].title, "one");
+        assert_eq!(loaded.tabs[2].title, "three");
+
+        match backup {
+            Some(bytes) => {
+                let _ = std::fs::write(&path, bytes);
+            }
+            None => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+
+    #[test]
+    fn palette_lists_tab_management_actions() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        isolate_tabs(&mut state, vec![tab("pwsh", "pane-a")], 0);
+        let catalog = crate::ui::palette::catalog(&state);
+        for id in [
+            "cmd:rename-tab",
+            "cmd:reset-tab-title",
+            "cmd:pin-tab",
+            "cmd:move-tab-left",
+            "cmd:move-tab-right",
+        ] {
+            assert!(catalog.iter().any(|c| c.id == id), "missing {id}");
+        }
+        state.toggle_pin_tab(0);
+        let catalog = crate::ui::palette::catalog(&state);
+        assert!(
+            catalog
+                .iter()
+                .any(|c| c.id == "cmd:pin-tab" && c.title == "Unpin tab")
+        );
+    }
+
+    #[test]
+    fn rename_dialog_renders() {
+        let path = session_path();
+        let backup = std::fs::read(&path).ok();
+        let mut state = State::default();
+        isolate_tabs(&mut state, vec![tab("pwsh", "pane-a")], 0);
+        state.open_rename_tab(0);
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("rename-tab-input").is_some());
+        assert!(rt.find("rename-tab-ok").is_some());
+        match backup {
+            Some(bytes) => {
+                let _ = std::fs::write(&path, bytes);
+            }
+            None => {
+                let _ = std::fs::remove_file(&path);
+            }
         }
     }
 

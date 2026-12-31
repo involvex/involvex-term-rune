@@ -66,10 +66,11 @@ pub use palette::{
     filter_commands, load_palette_mru, palette_mru_path, remember_palette_command, score_fuzzy,
 };
 pub use panes::{
-    MAX_PANES_PER_TAB, MAX_TABS, MAX_TOTAL_PANES, PaneNode, Place, SESSION_SCHEMA_VERSION,
-    SessionState, SplitDir, TabState, can_add_pane, collect_leaves, count_leaves, first_leaf_id,
-    layout_panes, load_session, migrate_session, new_pane_id, new_split_id, normalize_pane_tree,
-    remove_leaf, save_session, split_leaf, total_panes, update_split_ratio,
+    MAX_CUSTOM_TITLE_CHARS, MAX_PANES_PER_TAB, MAX_TABS, MAX_TOTAL_PANES, PaneNode, Place,
+    SESSION_SCHEMA_VERSION, SessionState, SplitDir, TabState, can_add_pane, collect_leaves,
+    count_leaves, first_leaf_id, layout_panes, load_session, migrate_session, new_pane_id,
+    new_split_id, normalize_pane_tree, remove_leaf, sanitize_custom_title, save_session,
+    split_leaf, tab_is_pinned, total_panes, update_split_ratio,
 };
 pub use protocol::{REGISTERED_SCHEMES, is_registered, set_registered};
 pub use settings::{

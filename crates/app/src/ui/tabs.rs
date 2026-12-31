@@ -1,6 +1,6 @@
 use rune::{Color, El, TextStyle, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit};
-use session::TabState;
+use session::{TabState, tab_is_pinned};
 
 use crate::State;
 
@@ -96,14 +96,18 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
     } else {
         k.c.bg_base.alpha(0.0)
     };
-    let title = tab_title(tab, s, selected);
+    let title = tab_title(s, index, tab, selected);
     let bell = s.tab_has_bell(index);
+    let pinned = tab_is_pinned(tab);
     let close_idx = index;
-    let label = if bell {
-        format!("Tab {title}, bell")
-    } else {
-        format!("Tab {title}")
-    };
+    let rename_idx = index;
+    let mut label = format!("Tab {title}");
+    if pinned {
+        label.push_str(", pinned");
+    }
+    if bell {
+        label.push_str(", bell");
+    }
     let mut chip = row()
         .key(format!("tab-{index}"))
         .h(32.0)
@@ -122,11 +126,22 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
             {
                 st.focus_pane(id);
             }
+        })
+        .on_secondary_press_local(move |st: &mut State, _p, _tx| {
+            st.open_rename_tab(rename_idx);
         });
+    if pinned {
+        chip = chip.child(
+            text("◆")
+                .font(FONT_UI)
+                .color(k.c.text_accent)
+                .label("Pinned"),
+        );
+    }
     if bell {
         chip = chip.child(text("●").font(FONT_UI).color(k.c.text_accent).label("Bell"));
     }
-    chip.child(
+    chip = chip.child(
         text(title)
             .font(if selected { FONT_UI_SEMIBOLD } else { FONT_UI })
             .color(if selected {
@@ -134,56 +149,31 @@ fn tab_chip(k: &Kit, tab: &TabState, index: usize, selected: bool, s: &State) ->
             } else {
                 k.c.text_muted
             }),
-    )
-    .child(
-        text("×")
-            .font(FONT_UI)
-            .color(k.c.text_muted)
-            .label("Close tab")
-            .on_press(move |st: &mut State| st.close_tab(close_idx)),
-    )
+    );
+    if !pinned {
+        chip = chip.child(
+            text("×")
+                .font(FONT_UI)
+                .color(k.c.text_muted)
+                .label("Close tab")
+                .on_press(move |st: &mut State| st.close_tab(close_idx)),
+        );
+    }
+    chip
 }
 
-fn tab_title(tab: &TabState, s: &State, selected: bool) -> String {
-    if let Some(custom) = &tab.custom_title
-        && !custom.is_empty()
-    {
-        if selected
-            && s.settings.agent.show_pane_labels
-            && let Some(label) = s.status.oc_tab_title.as_deref()
-        {
-            return format!("{custom} · {label}");
-        }
-        return custom.clone();
-    }
-    let base = tab_osc_title(tab, s, selected).unwrap_or_else(|| tab.title.clone());
+fn tab_title(s: &State, index: usize, tab: &TabState, selected: bool) -> String {
+    let base = s.tab_display_title(index);
     if selected
         && s.settings.agent.show_pane_labels
         && let Some(label) = s.status.oc_tab_title.as_deref()
     {
+        if tab.custom_title.as_deref().is_some_and(|t| !t.is_empty()) {
+            return format!("{base} · {label}");
+        }
         return format!("OC · {label}");
     }
     base
-}
-
-fn tab_osc_title(tab: &TabState, s: &State, selected: bool) -> Option<String> {
-    if selected
-        && let Some(id) = s.focused_pane_id()
-        && session::collect_leaves(&tab.root)
-            .into_iter()
-            .any(|node| matches!(node, session::PaneNode::Leaf { pane_id, .. } if pane_id == &id))
-        && let Some(title) = s.hub.get(&id).and_then(|p| p.shell_title())
-    {
-        return Some(title);
-    }
-    for node in session::collect_leaves(&tab.root) {
-        if let session::PaneNode::Leaf { pane_id, .. } = node
-            && let Some(title) = s.hub.get(pane_id).and_then(|p| p.shell_title())
-        {
-            return Some(title);
-        }
-    }
-    None
 }
 
 pub fn hairline(c: Color) -> El {

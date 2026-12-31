@@ -21,3 +21,6 @@ ssh = { path = "../ssh" }
 tokio = { workspace = true }
 parking_lot = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

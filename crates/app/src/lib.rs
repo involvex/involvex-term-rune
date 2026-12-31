@@ -604,7 +604,7 @@ pub struct SplitDrag {
 impl Default for State {
     fn default() -> Self {
         let loaded = load_settings(&settings_path());
-        let session = load_session(&session_path());
+        let session = load_session(&live_session_path());
         let want_session = loaded.settings.startup.mode != "new"
             && loaded.settings.tabs.restore_session
             && !session.tabs.is_empty();
@@ -2233,7 +2233,7 @@ impl State {
             version: session::SESSION_SCHEMA_VERSION,
             tabs: self.tabs.clone(),
         };
-        let _ = save_session(&session_path(), &state);
+        let _ = save_session(&live_session_path(), &state);
     }
 
     pub fn persist_settings(&self) {
@@ -2482,6 +2482,20 @@ fn parent_split(node: &PaneNode, pane_id: &str) -> Option<(String, bool, f64)> {
             }
         }
     }
+}
+
+fn live_session_path() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(path) = SESSION_PATH_OVERRIDE.with(|slot| slot.borrow().clone()) {
+        return path;
+    }
+    session_path()
+}
+
+#[cfg(test)]
+thread_local! {
+    static SESSION_PATH_OVERRIDE: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn leaf_contains(node: &PaneNode, pane_id: &str) -> bool {
@@ -2973,8 +2987,7 @@ mod tests {
 
     #[test]
     fn cli_new_tab_and_split_apply_dir_and_profile() {
-        let path = session_path();
-        let backup = std::fs::read(&path).ok();
+        let _session = IsolatedSession::start();
         let mut state = State {
             bootstrapped: true,
             spawn_cli_panes: false,
@@ -3021,11 +3034,6 @@ mod tests {
                 assert_eq!(profile_id.as_deref(), Some("pwsh"));
             }
             _ => panic!("split should focus the new leaf"),
-        }
-        if let Some(bytes) = backup {
-            let _ = std::fs::write(&path, bytes);
-        } else {
-            let _ = std::fs::remove_file(&path);
         }
     }
 
@@ -3158,8 +3166,8 @@ mod tests {
 
     #[test]
     fn rename_and_reset_tab_title_persist() {
-        let path = session_path();
-        let backup = std::fs::read(&path).ok();
+        let session = IsolatedSession::start();
+        let path = session.path();
         let mut state = State::default();
         isolate_tabs(&mut state, vec![tab("pwsh", "pane-a")], 0);
 
@@ -3186,21 +3194,12 @@ mod tests {
         assert!(state.tabs[0].custom_title.is_none());
         let loaded = session::load_session(&path);
         assert!(loaded.tabs[0].custom_title.is_none());
-
-        match backup {
-            Some(bytes) => {
-                let _ = std::fs::write(&path, bytes);
-            }
-            None => {
-                let _ = std::fs::remove_file(&path);
-            }
-        }
     }
 
     #[test]
     fn pinned_tab_refuses_close_including_confirm_path() {
-        let path = session_path();
-        let backup = std::fs::read(&path).ok();
+        let session = IsolatedSession::start();
+        let path = session.path();
         let mut state = State::default();
         isolate_tabs(
             &mut state,
@@ -3231,21 +3230,12 @@ mod tests {
         assert!(!state.tab_is_pinned(0));
         let loaded = session::load_session(&path);
         assert!(loaded.tabs[0].pinned.is_none());
-
-        match backup {
-            Some(bytes) => {
-                let _ = std::fs::write(&path, bytes);
-            }
-            None => {
-                let _ = std::fs::remove_file(&path);
-            }
-        }
     }
 
     #[test]
     fn move_tab_stops_at_edges_and_keeps_the_active_tab() {
-        let path = session_path();
-        let backup = std::fs::read(&path).ok();
+        let session = IsolatedSession::start();
+        let path = session.path();
         let mut state = State::default();
         isolate_tabs(
             &mut state,
@@ -3274,19 +3264,11 @@ mod tests {
         let loaded = session::load_session(&path);
         assert_eq!(loaded.tabs[1].title, "one");
         assert_eq!(loaded.tabs[2].title, "three");
-
-        match backup {
-            Some(bytes) => {
-                let _ = std::fs::write(&path, bytes);
-            }
-            None => {
-                let _ = std::fs::remove_file(&path);
-            }
-        }
     }
 
     #[test]
     fn palette_lists_tab_management_actions() {
+        let _session = IsolatedSession::start();
         let mut state = State {
             bootstrapped: true,
             ..State::default()
@@ -3313,8 +3295,7 @@ mod tests {
 
     #[test]
     fn rename_dialog_renders() {
-        let path = session_path();
-        let backup = std::fs::read(&path).ok();
+        let _session = IsolatedSession::start();
         let mut state = State::default();
         isolate_tabs(&mut state, vec![tab("pwsh", "pane-a")], 0);
         state.open_rename_tab(0);
@@ -3322,14 +3303,6 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("rename-tab-input").is_some());
         assert!(rt.find("rename-tab-ok").is_some());
-        match backup {
-            Some(bytes) => {
-                let _ = std::fs::write(&path, bytes);
-            }
-            None => {
-                let _ = std::fs::remove_file(&path);
-            }
-        }
     }
 
     fn isolate_one_pane(state: &mut State, pane_id: &str) {
@@ -3343,5 +3316,30 @@ mod tests {
         state.active_tab = 0;
         state.focused_pane = Some(pane_id.to_string());
         state.pane_focus_pending = true;
+    }
+
+    /// Point this test thread at a private `session.json` so parallel tests
+    /// cannot clobber each other's persist/load assertions.
+    struct IsolatedSession {
+        dir: tempfile::TempDir,
+    }
+
+    impl IsolatedSession {
+        fn start() -> Self {
+            let dir = tempfile::tempdir().expect("temp session dir");
+            let path = dir.path().join("session.json");
+            SESSION_PATH_OVERRIDE.with(|slot| *slot.borrow_mut() = Some(path));
+            Self { dir }
+        }
+
+        fn path(&self) -> std::path::PathBuf {
+            self.dir.path().join("session.json")
+        }
+    }
+
+    impl Drop for IsolatedSession {
+        fn drop(&mut self) {
+            SESSION_PATH_OVERRIDE.with(|slot| *slot.borrow_mut() = None);
+        }
     }
 }

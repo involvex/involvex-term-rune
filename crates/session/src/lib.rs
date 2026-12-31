@@ -110,7 +110,10 @@ pub use term_links::{
     resolve_context_hit, trim_trail,
 };
 pub use updates::{
-    LatestRelease, RELEASES_PAGE, current_version, fetch_latest_release, normalize_version,
-    parse_latest_release, version_is_newer,
+    LatestRelease, RELEASES_PAGE, ReleaseAsset, VerifiedDownload, WindowsUpdate, current_version,
+    download_and_verify_windows_update, fetch_latest_release, normalize_sha256_digest,
+    normalize_version, parse_latest_release, parse_sha256_checksum_file, select_windows_update,
+    sha256_file_hex, update_download_dir, verify_sha256_file, version_is_newer,
+    windows_setup_asset_name,
 };
 pub use window_geom::{WorkRect, clamp_window_frame, fallback_window_frame, origin_on_screen};

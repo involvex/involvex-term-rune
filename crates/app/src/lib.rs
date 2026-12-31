@@ -3099,12 +3099,50 @@ mod tests {
         state.updates.banner = Some(crate::updates_ui::UpdateBanner {
             tag: "v0.2.0".into(),
             html_url: "https://github.com/involvex/involvex-term-rune/releases/tag/v0.2.0".into(),
+            windows_update: None,
         });
         let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
         rt.frame(0.0);
         assert!(rt.find("update-banner").is_some());
         assert!(rt.find("update-open").is_some());
         assert!(rt.find("update-dismiss").is_some());
+        // No Windows Setup asset on this banner: no download/install action.
+        assert!(rt.find("update-download").is_none());
+        assert!(rt.find("update-install").is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn update_banner_shows_install_after_verified_download() {
+        let mut state = State {
+            bootstrapped: true,
+            ..State::default()
+        };
+        let setup_name = session::windows_setup_asset_name("0.2.0");
+        state.updates.banner = Some(crate::updates_ui::UpdateBanner {
+            tag: "v0.2.0".into(),
+            html_url: "https://github.com/involvex/involvex-term-rune/releases/tag/v0.2.0".into(),
+            windows_update: Some(session::WindowsUpdate {
+                tag: "v0.2.0".into(),
+                html_url: "https://example.test/release".into(),
+                setup: session::ReleaseAsset {
+                    name: setup_name.clone(),
+                    browser_download_url: "https://example.test/setup.exe".into(),
+                    size: 3,
+                },
+                checksum: session::ReleaseAsset {
+                    name: format!("{setup_name}.sha256"),
+                    browser_download_url: "https://example.test/setup.exe.sha256".into(),
+                    size: 80,
+                },
+            }),
+        });
+        state.updates.phase = crate::updates_ui::UpdatePhase::ReadyToInstall;
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("update-banner").is_some());
+        assert!(rt.find("update-install").is_some());
+        assert!(rt.find("update-download").is_none());
     }
 
     #[test]

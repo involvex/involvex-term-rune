@@ -8,18 +8,18 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 1. Share pane a11y polish: free announcement draft in SHARE.md
 2. Share Gist sync: free announcement draft in SHARE.md
-3. Updater download/install behind the check-only item: verify the published `.sha256` before running Setup
-4. Acrylic/Mica backdrop (Rune window backdrop API is not present in the current pin)
-5. OS toast notifications for background bells (needs an external crate)
-6. Plugin loader (Node embedding remains out of scope)
-7. Split the pane writer lock if echo still trails Windows Terminal after snapshot coalescing
-8. Share completion speech and sound: free announcement draft in SHARE.md
-9. Exact-rect tab drop hit-testing if mixed-width chips feel off after drag reorder
-10. Share tab drag reorder: free announcement draft in SHARE.md
-11. Share OSC 52 clipboard: free announcement draft in SHARE.md
+3. Acrylic/Mica backdrop (Rune window backdrop API is not present in the current pin)
+4. OS toast notifications for background bells (needs an external crate)
+5. Plugin loader (Node embedding remains out of scope)
+6. Split the pane writer lock if echo still trails Windows Terminal after snapshot coalescing
+7. Share completion speech and sound: free announcement draft in SHARE.md
+8. Exact-rect tab drop hit-testing if mixed-width chips feel off after drag reorder
+9. Share tab drag reorder: free announcement draft in SHARE.md
+10. Share OSC 52 clipboard: free announcement draft in SHARE.md
 
 ## Done
 
+- [x] In-app updater download/install (Windows): the update banner downloads the versioned `involvex-term-Windows-<version>-Setup.exe` only after fetching its published `.sha256` sidecar, verifies the SHA-256 of the file on disk, and discards the temp file on any missing/invalid checksum or mismatch. Only a verified file gets the Install & restart action, which spawns Inno Setup (`/CLOSEAPPLICATIONS`, visible wizard) and quits so Setup can replace the running binary and relaunch
 - [x] Built-in shell integration: pwsh/PowerShell, bash, zsh, and WSL emit OSC 633 A/B/C/D (cmd emits A/B at the prompt). OSC 7 / 9;9 cwd hooks stay in place. When a shell sends no OSC 633 `E`, the pane records sanitized B→C command text into shell memory
 - [x] Share prompt marks: SHARE.md now describes built-in profile emission and jump keys
 - [x] Prompt marks and jump to previous/next command: OSC 133/633 A/B/C/D recorded in the pane OSC intercept; `Ctrl+Shift+M` plants a manual mark; `Ctrl+Shift+Up` / `Ctrl+Shift+Down` jump in the focused pane and paint the command block; OSC 633 `E` still feeds shell memory

@@ -37,6 +37,7 @@
 ## [Unreleased]
 
 ### Features
+- feat(term): wire OSC 52 clipboard store with prompt-gated reads behind terminal.osc52
 - feat(app): confirm multi-line pastes and add terminal.pasteWarn
 - feat(app): unify chrome UI tokens and overflow
 - feat(app): add tab rename, pin, and move

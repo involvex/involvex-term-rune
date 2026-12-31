@@ -53,6 +53,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#SourceDir}\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\conpty.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\x64\OpenConsole.exe"; DestDir: "{app}\x64"; Flags: ignoreversion
 Source: "{#SourceDir}\InvolvexTermExplorerCommand.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\{#SparseMsixName}"; DestDir: "{app}"; Flags: ignoreversion
 

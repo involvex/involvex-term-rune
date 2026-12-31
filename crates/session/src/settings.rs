@@ -393,6 +393,11 @@ pub struct TerminalSettings {
     /// When true, even a bracketed paste asks before writing multi-line text.
     #[serde(default, rename = "pasteWarn")]
     pub paste_warn: bool,
+    /// When true, programs may store clipboard text via OSC 52. Reads still
+    /// ask on every request. Off by default so a remote shell cannot touch
+    /// the local clipboard until the user opts in.
+    #[serde(default, rename = "osc52")]
+    pub osc52: bool,
     #[serde(default = "default_snippets")]
     pub snippets: Vec<CommandSnippet>,
     #[serde(default, rename = "projectProfiles")]
@@ -438,6 +443,7 @@ impl Default for TerminalSettings {
             cursor_color: default_cursor_color(),
             clipboard_persist: false,
             paste_warn: false,
+            osc52: false,
             snippets: default_snippets(),
             project_profiles: Vec::new(),
             quick_commands: Vec::new(),
@@ -1016,6 +1022,30 @@ mod tests {
         assert!(again_text.contains("customThing"));
         let again = load_settings(&path);
         assert!(again.settings.terminal.paste_warn);
+    }
+
+    #[test]
+    fn osc52_defaults_off_and_round_trips() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, r##"{"terminal":{"copyOnSelect":true}}"##).unwrap();
+        let loaded = load_settings(&path);
+        assert!(!loaded.settings.terminal.osc52);
+
+        fs::write(
+            &path,
+            r##"{"terminal":{"osc52":true},"customThing":{"keep":true}}"##,
+        )
+        .unwrap();
+        let loaded = load_settings(&path);
+        assert!(loaded.settings.terminal.osc52);
+        assert!(loaded.raw.contains_key("customThing"));
+        save_settings(&path, &loaded.settings, &loaded.raw).unwrap();
+        let again_text = fs::read_to_string(&path).unwrap();
+        assert!(again_text.contains("osc52"));
+        assert!(again_text.contains("customThing"));
+        let again = load_settings(&path);
+        assert!(again.settings.terminal.osc52);
     }
 
     #[test]

@@ -6,7 +6,6 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 
 1. Optional tab color (`color`) on the tab strip
 2. Prompt marks and jump to previous/next command: parse OSC 133 and 633 A/B/C/D in the OSC intercept; `mark-prompt`, `prev-mark`, `next-mark` jump and highlight; command text keeps feeding shell memory
-3. OSC 52 clipboard: opt-in `terminal.osc52` setting with a size cap; store respects the copy ring, read requires a prompt gate, and it is off by default; unknown-key preservation keeps `settings.json` safe for Electron
 
 ## Later
 
@@ -20,9 +19,11 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 8. Share completion speech and sound: free announcement draft in SHARE.md
 9. Exact-rect tab drop hit-testing if mixed-width chips feel off after drag reorder
 10. Share tab drag reorder: free announcement draft in SHARE.md
+11. Share OSC 52 clipboard: free announcement draft in SHARE.md
 
 ## Done
 
+- [x] OSC 52 clipboard: opt-in `terminal.osc52` (default off). Stores write the system clipboard and the copy ring; reads prompt every time; 64 KiB cap; unknown-key preservation keeps `settings.json` safe for Electron
 - [x] Tab drag reorder: drag a tab chip across the strip; the landing chip shows an accent border; order persists in `session.json`. Optional tab color stays Now
 - [x] Multi-line paste confirmation: a paste with interior line breaks asks first when bracketed paste is off, or whenever `terminal.pasteWarn` is on. Bracketed paste with the toggle off stays unchanged. A trailing newline alone does not prompt. Clipboard history records the paste only after it is written
 - [x] Tab management core: palette and chip right-click rename (`customTitle`), "Reset title", pin/unpin that blocks close, and move left/right with `Ctrl+Alt+Shift+Left` / `Ctrl+Alt+Shift+Right` plus palette. Optional tab color stays Now

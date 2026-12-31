@@ -574,6 +574,8 @@ pub struct State {
     pub pending_close_tab: Option<usize>,
     /// Multi-line paste waiting for confirm. `None` when no paste dialog is open.
     pub pending_paste: Option<PendingPaste>,
+    /// OSC 52 clipboard read waiting for Allow/Deny. Formatter stays on the pane.
+    pub pending_osc52_read: Option<PendingOsc52Read>,
     /// Tab index whose rename dialog is open. `None` when the dialog is closed.
     pub rename_tab: Option<usize>,
     pub edit_tab_title: TextEdit,
@@ -594,6 +596,11 @@ pub struct State {
 pub struct PendingPaste {
     pub pane_id: String,
     pub text: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingOsc52Read {
+    pub pane_id: String,
 }
 
 #[derive(Debug, Clone)]
@@ -667,6 +674,7 @@ impl Default for State {
             &settings.theme.fg,
             &settings.theme.bg,
         ));
+        hub.set_osc52(settings.terminal.osc52);
         Self {
             hub,
             edit_bg: TextEdit::new(settings.theme.bg.clone()),
@@ -775,6 +783,7 @@ impl Default for State {
             pane_focus_pending: true,
             pending_close_tab: None,
             pending_paste: None,
+            pending_osc52_read: None,
             rename_tab: None,
             edit_tab_title: TextEdit::new(""),
             window_fitted: false,
@@ -799,6 +808,7 @@ impl State {
         }
         self.bootstrapped = true;
         self.hub.set_scrollback(self.settings.terminal.scrollback);
+        self.hub.set_osc52(self.settings.terminal.osc52);
         self.hub
             .set_theme_colors(crate::ui::grid::theme_colors(self));
         self.apply_hub_profiles();
@@ -1934,6 +1944,124 @@ impl State {
         crate::ui::grid::write_paste(self, &pending.pane_id, &pending.text);
     }
 
+    /// Drain OSC 52 stores onto the system clipboard and copy ring. Reads open
+    /// a prompt; a second request while the prompt is open is dropped.
+    pub fn ingest_clipboard_events(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        let enabled = self.settings.terminal.osc52;
+        if !enabled {
+            if self.pending_osc52_read.is_some() {
+                self.cancel_pending_osc52_read();
+                changed = true;
+            }
+            for id in self.hub.ids() {
+                if let Some(handle) = self.hub.get(&id) {
+                    let _ = handle.drain_clipboard_stores();
+                    handle.discard_queued_clipboard_loads();
+                    handle.drop_clipboard_load();
+                }
+            }
+            return changed;
+        }
+
+        if let Some(pending) = self.pending_osc52_read.as_ref()
+            && self.hub.get(&pending.pane_id).is_none()
+        {
+            self.pending_osc52_read = None;
+            changed = true;
+        }
+
+        for id in self.hub.ids() {
+            let Some(handle) = self.hub.get(&id) else {
+                continue;
+            };
+            for text in handle.drain_clipboard_stores() {
+                if text.trim().is_empty() {
+                    continue;
+                }
+                tx.copy(text.clone());
+                self.record_copy(&text);
+                changed = true;
+            }
+        }
+
+        if self.pending_osc52_read.is_none() {
+            for id in self.hub.ids() {
+                let Some(handle) = self.hub.get(&id) else {
+                    continue;
+                };
+                if handle.take_clipboard_load() {
+                    self.pending_osc52_read = Some(PendingOsc52Read { pane_id: id });
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        for id in self.hub.ids() {
+            if let Some(handle) = self.hub.get(&id) {
+                handle.discard_queued_clipboard_loads();
+            }
+        }
+        if self.pending_osc52_read.is_some()
+            || self
+                .hub
+                .ids()
+                .iter()
+                .any(|id| self.hub.get(id).is_some_and(|h| h.has_clipboard_load()))
+        {
+            tx.wake_after(Duration::from_millis(50));
+        }
+        changed
+    }
+
+    pub fn cancel_pending_osc52_read(&mut self) {
+        let Some(pending) = self.pending_osc52_read.take() else {
+            return;
+        };
+        if let Some(handle) = self.hub.get(&pending.pane_id) {
+            handle.drop_clipboard_load();
+            handle.discard_queued_clipboard_loads();
+        }
+    }
+
+    pub fn osc52_read_label(&self) -> String {
+        let Some(pending) = self.pending_osc52_read.as_ref() else {
+            return "this pane".into();
+        };
+        for (index, tab) in self.tabs.iter().enumerate() {
+            for node in collect_leaves(&tab.root) {
+                if let PaneNode::Leaf { pane_id, .. } = node
+                    && pane_id == &pending.pane_id
+                {
+                    let title = self.tab_display_title(index);
+                    if title.is_empty() {
+                        return format!("pane {}", pending.pane_id);
+                    }
+                    return title;
+                }
+            }
+        }
+        format!("pane {}", pending.pane_id)
+    }
+
+    pub fn confirm_pending_osc52_read(&mut self, tx: &mut Tx) {
+        let Some(pending) = self.pending_osc52_read.take() else {
+            return;
+        };
+        if !self.settings.terminal.osc52 {
+            if let Some(handle) = self.hub.get(&pending.pane_id) {
+                handle.drop_clipboard_load();
+            }
+            return;
+        }
+        let pane_id = pending.pane_id;
+        tx.read_clipboard(move |s: &mut State, content, _tx| {
+            if let Some(handle) = s.hub.get(&pane_id) {
+                handle.answer_clipboard_load(content.text());
+            }
+        });
+    }
+
     fn force_close_tab(&mut self, index: usize) {
         if self.tabs.len() <= 1 {
             return;
@@ -2443,6 +2571,9 @@ fn poll_state(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if s.ingest_shell_events() {
         changed = true;
     }
+    if s.ingest_clipboard_events(tx) {
+        changed = true;
+    }
     if s.ingest_pane_alerts() {
         changed = true;
     }
@@ -2771,6 +2902,7 @@ mod tests {
         assert!(rt.find("snippet-list").is_some());
         assert!(rt.find("copy-on-select").is_some());
         assert!(rt.find("paste-warn").is_some());
+        assert!(rt.find("osc52").is_some());
         assert!(rt.find("cursor-blink").is_some());
         assert!(rt.find("confirm-close").is_some());
         assert!(rt.find("settings-nav-terminal").is_some());
@@ -3076,6 +3208,86 @@ mod tests {
         assert!(rt.find("confirm-paste-ok").is_some());
         assert!(rt.find("confirm-paste-cancel").is_some());
         assert!(rt.find("confirm-paste-preview").is_some());
+    }
+
+    fn osc52_test_state() -> State {
+        let mut state = paste_test_state();
+        state.settings.terminal.osc52 = true;
+        state.hub.set_osc52(true);
+        state
+    }
+
+    #[test]
+    fn osc52_store_records_clipboard_ring() {
+        let _session = IsolatedSession::start();
+        let state = osc52_test_state();
+        let pane_id = state.focused_pane_id().expect("focused pane");
+        state
+            .hub
+            .get(&pane_id)
+            .expect("pane")
+            .feed_output(b"\x1b]52;c;aGVsbG8=\x07");
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.poll = Some(poll_state);
+        rt.frame(0.0);
+        assert_eq!(rt.state.clipboard_ring, vec!["hello"]);
+        rt.frame(0.05);
+        assert_eq!(rt.state.clipboard_ring, vec!["hello"]);
+    }
+
+    #[test]
+    fn osc52_read_prompts_and_cancel_does_not_stack() {
+        let _session = IsolatedSession::start();
+        let state = osc52_test_state();
+        let pane_id = state.focused_pane_id().expect("focused pane");
+        let pane = state.hub.get(&pane_id).expect("pane");
+        pane.feed_output(b"\x1b]52;c;?\x07");
+        pane.feed_output(b"\x1b]52;c;?\x07");
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.poll = Some(poll_state);
+        rt.frame(0.0);
+        assert_eq!(
+            rt.state
+                .pending_osc52_read
+                .as_ref()
+                .map(|p| p.pane_id.as_str()),
+            Some(pane_id.as_str())
+        );
+        assert!(rt.find("confirm-osc52-allow").is_some());
+        assert!(rt.find("confirm-osc52-deny").is_some());
+        rt.state.cancel_pending_osc52_read();
+        assert!(rt.state.pending_osc52_read.is_none());
+        rt.frame(0.05);
+        assert!(
+            rt.state.pending_osc52_read.is_none(),
+            "a second read while the prompt was open must not reopen it"
+        );
+        assert!(
+            !rt.state
+                .hub
+                .get(&pane_id)
+                .expect("pane")
+                .take_clipboard_load()
+        );
+    }
+
+    #[test]
+    fn osc52_store_ignored_when_setting_off() {
+        let _session = IsolatedSession::start();
+        let mut state = paste_test_state();
+        state.settings.terminal.osc52 = false;
+        state.hub.set_osc52(false);
+        let pane_id = state.focused_pane_id().expect("focused pane");
+        state
+            .hub
+            .get(&pane_id)
+            .expect("pane")
+            .feed_output(b"\x1b]52;c;aGVsbG8=\x07");
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env::new(true, 2.0));
+        rt.poll = Some(poll_state);
+        rt.frame(0.0);
+        assert!(rt.state.clipboard_ring.is_empty());
+        assert!(rt.state.pending_osc52_read.is_none());
     }
 
     #[test]

@@ -8,6 +8,12 @@ use rune_kit::Kit;
 use session::{PaneNode, SplitDir, collect_leaves, layout_panes, update_split_ratio};
 use term::{CellAttrs, CellPos, Rgb8, ThemeColors, ViewSelection};
 
+use super::{
+    CURSOR_FILL_ALPHA, CURSOR_HOLLOW_BORDER, DIVIDER_THICKNESS, FIND_BG, FIND_CURRENT_BG,
+    MENU_BASE_H, MENU_ITEM, MENU_ITEM_H, MENU_W, PANE_BORDER_FOCUSED, PANE_BORDER_IDLE, RADIUS_ROW,
+    SCROLL_THUMB_ALPHA, SCROLL_THUMB_INSET, SCROLL_THUMB_MIN_H, SCROLL_THUMB_W, SCROLL_TRACK_W,
+    SEL_BG,
+};
 use crate::State;
 
 fn intern_family(list: &str) -> Family {
@@ -101,13 +107,13 @@ fn render_node(k: &Kit, s: &State, node: &PaneNode, find_hits: &[crate::ui::find
                 let split_id = split_id.clone();
                 let split_id_key = split_id.clone();
                 let handle = if vertical {
-                    el().w(5.0)
+                    el().w(DIVIDER_THICKNESS)
                         .h_full()
                         .fill(k.c.border_muted)
                         .cursor(Cursor::ResizeEw)
                 } else {
                     el().w_full()
-                        .h(5.0)
+                        .h(DIVIDER_THICKNESS)
                         .fill(k.c.border_muted)
                         .cursor(Cursor::ResizeNs)
                 };
@@ -258,7 +264,11 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
     } else {
         k.c.border_muted.alpha(0.0)
     };
-    let border_w = if focused { 2.0 } else { 1.0 };
+    let border_w = if focused {
+        PANE_BORDER_FOCUSED
+    } else {
+        PANE_BORDER_IDLE
+    };
 
     let pid = pane_id.to_string();
     let pid_focus = pane_id.to_string();
@@ -353,12 +363,12 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
                 .get(&pid_menu)
                 .copied()
                 .unwrap_or((320.0, 240.0));
-            let menu_w = 176.0;
+            let menu_w = MENU_W;
             let mut extra = if hit.is_some() { 2 } else { 0 };
             if !st.clipboard_ring.is_empty() {
                 extra += 1;
             }
-            let menu_h = 232.0 + extra as f32 * 30.0;
+            let menu_h = MENU_BASE_H + extra as f32 * MENU_ITEM_H;
             st.term_menu = Some(crate::TermMenu {
                 pane_id: pid_menu.clone(),
                 x: p.x.min((pane_w - menu_w).max(0.0)),
@@ -369,7 +379,7 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
 
     if let Some(handle) = s.hub.get(pane_id) {
         let snap = handle.snapshot();
-        let sel_bg = Color::srgb(0x264f78);
+        let sel_bg = Color::srgb(SEL_BG);
         for (i, line) in snap.lines.iter().enumerate() {
             let marks = if s.find_open {
                 crate::ui::find::hits_on_row(s, find_hits, pane_id, i)
@@ -414,11 +424,11 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
             cursor = if !focused {
                 cursor
                     .fill(cursor_color.alpha(0.0))
-                    .border(1.5, cursor_color)
+                    .border(CURSOR_HOLLOW_BORDER, cursor_color)
             } else if bar || underline {
                 cursor.fill(cursor_color)
             } else {
-                cursor.fill(cursor_color.alpha(0.55))
+                cursor.fill(cursor_color.alpha(CURSOR_FILL_ALPHA))
             };
             grid = grid.child(cursor);
         }
@@ -426,7 +436,9 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
         if s.settings.terminal.scrollbar && snap.history_size > 0 {
             let track_h = (snap.rows as f32 * cell_h).max(1.0);
             let total = (snap.history_size + snap.rows) as f32;
-            let thumb_h = (track_h * snap.rows as f32 / total).max(12.0).min(track_h);
+            let thumb_h = (track_h * snap.rows as f32 / total)
+                .max(SCROLL_THUMB_MIN_H)
+                .min(track_h);
             let max_off = snap.history_size.max(1) as f32;
             let travel = (track_h - thumb_h).max(0.0);
             let top = travel * (1.0 - snap.display_offset as f32 / max_off);
@@ -434,8 +446,8 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
             let pid_scroll = pane_id.to_string();
             grid = grid.child(
                 el().key(format!("pane-{pane_id}-scroll"))
-                    .absolute((snap.cols as f32 * cell_w - 8.0).max(0.0), 0.0)
-                    .w(8.0)
+                    .absolute((snap.cols as f32 * cell_w - SCROLL_TRACK_W).max(0.0), 0.0)
+                    .w(SCROLL_TRACK_W)
                     .h(track_h)
                     .role("scrollbar")
                     .orientation(rune::Orientation::Vertical)
@@ -458,10 +470,10 @@ fn terminal_pane(k: &Kit, s: &State, pane_id: &str, find_hits: &[crate::ui::find
                     })
                     .child(
                         el().key(format!("pane-{pane_id}-scroll-thumb"))
-                            .absolute(2.0, top)
-                            .w(4.0)
+                            .absolute(SCROLL_THUMB_INSET, top)
+                            .w(SCROLL_THUMB_W)
                             .h(thumb_h)
-                            .fill(fg.alpha(0.35)),
+                            .fill(fg.alpha(SCROLL_THUMB_ALPHA)),
                     ),
             );
         }
@@ -509,7 +521,8 @@ fn context_menu(
     let mut menu = col()
         .key(format!("pane-{pane_id}-menu"))
         .absolute(x, y)
-        .w(176.0)
+        .w(MENU_W)
+        .radius(RADIUS_ROW)
         .fill(k.c.layer_02)
         .border(1.0, k.c.border_muted)
         .role("menu")
@@ -591,7 +604,7 @@ fn context_menu(
 
 fn menu_item(k: &Kit, label: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     text(label.to_string())
-        .font(TextStyle::new(12.0, 440.0).lh(18.0))
+        .font(MENU_ITEM)
         .color(k.c.text_base)
         .key(format!("term-menu-{label}"))
         .w_full()
@@ -710,7 +723,7 @@ fn open_pane_menu(st: &mut State, pane_id: &str) {
         .get(pane_id)
         .copied()
         .unwrap_or((320.0, 240.0));
-    let menu_w = 176.0;
+    let menu_w = MENU_W;
     let mut extra = 0;
     if !st.clipboard_ring.is_empty() {
         extra += 1;
@@ -718,7 +731,7 @@ fn open_pane_menu(st: &mut State, pane_id: &str) {
     if st.hub.get(pane_id).is_some_and(|h| h.is_ssh()) {
         extra += 1;
     }
-    let menu_h = 232.0 + extra as f32 * 30.0;
+    let menu_h = MENU_BASE_H + extra as f32 * MENU_ITEM_H;
     st.term_menu = Some(crate::TermMenu {
         pane_id: pane_id.to_string(),
         x: x.min((pane_w - menu_w).max(0.0)),
@@ -877,10 +890,10 @@ pub(crate) fn paste_into(st: &mut State, pane_id: &str, text: &str) {
 }
 
 fn find_bg() -> Color {
-    Color::srgb(0x5a4a12)
+    Color::srgb(FIND_BG)
 }
 fn find_current_bg() -> Color {
-    Color::srgb(0xc9a227)
+    Color::srgb(FIND_CURRENT_BG)
 }
 
 #[allow(clippy::too_many_arguments)]

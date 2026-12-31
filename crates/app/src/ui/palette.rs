@@ -1,12 +1,19 @@
 //! Ctrl+Shift+P command palette overlay.
 
-use rune::{El, Key, KeyEvent, TextStyle, Tx, col, row, text};
+use std::cell::RefCell;
+
+use rune::{El, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput};
 
+use super::{
+    CAPTION, DIALOG_H_PALETTE, DIALOG_PALETTE, PALETTE_TITLE, RADIUS_ROW, ROW_PX, ROW_PY,
+    empty_caption, row_title_color, selected_fill,
+};
 use crate::{PaletteAction, PaletteItem, State};
 
-const FONT_TITLE: TextStyle = TextStyle::new(13.0, 560.0).lh(18.0);
-const FONT_HINT: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
+thread_local! {
+    static PALETTE_QUERY_SEEN: RefCell<String> = const { RefCell::new(String::new()) };
+}
 
 fn hotkey_hint(s: &State, id: &str, fallback: &str) -> String {
     s.settings
@@ -339,6 +346,9 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
         s.palette_index.min(rows.len() - 1)
     };
 
+    PALETTE_QUERY_SEEN.with(|seen| {
+        *seen.borrow_mut() = s.palette_query.text.clone();
+    });
     let search = TextInput::new(&s.palette_query)
         .label("Command palette")
         .placeholder(if s.palette_clipboard {
@@ -347,35 +357,41 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
             "Type a command, branch, session, or tab…"
         })
         .width(None)
-        .on_edit(|st: &mut State| {
-            st.palette_index = 0;
-            &mut st.palette_query
+        .autofocus()
+        .on_key(palette_keys)
+        .on_edit(|st: &mut State| &mut st.palette_query)
+        .on_change(|st: &mut State, _tx: &mut Tx| {
+            PALETTE_QUERY_SEEN.with(|seen| {
+                let mut seen = seen.borrow_mut();
+                if *seen != st.palette_query.text {
+                    st.palette_index = 0;
+                    *seen = st.palette_query.text.clone();
+                }
+            });
         })
         .build(k)
-        .key("palette-query");
+        .key("palette-query")
+        .on_mount(|_st: &mut State, tx: &mut Tx| {
+            tx.focus("palette-query", false);
+        });
 
     let mut list = col().key("palette-list").w_full().gap(2.0);
     if rows.is_empty() {
-        list = list.child(
-            text(if s.palette_clipboard {
+        list = list.child(empty_caption(
+            k,
+            if s.palette_clipboard {
                 "No clipboard history"
             } else {
                 "No matching commands"
-            })
-            .font(FONT_HINT)
-            .color(k.c.text_muted),
-        );
+            },
+        ));
     }
     for (i, cmd) in rows.iter().enumerate() {
         let is_sel = i == selected;
         let id = cmd.id.clone();
-        let bg = if is_sel {
-            k.c.layer_02
-        } else {
-            k.c.bg_base.alpha(0.0)
-        };
+        let bg = selected_fill(k, is_sel, true);
         let title_color = if is_sel {
-            k.c.text_strong
+            row_title_color(k, true, true)
         } else {
             k.c.text_base
         };
@@ -383,22 +399,22 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
             row()
                 .key(format!("palette-row-{i}"))
                 .w_full()
-                .px(8.0)
-                .py(6.0)
+                .px(ROW_PX)
+                .py(ROW_PY)
                 .gap(8.0)
                 .center_y()
                 .fill(bg)
-                .radius(6.0)
+                .radius(RADIUS_ROW)
                 .focusable(true)
                 .label(cmd.title.clone())
                 .on_press(move |st: &mut State| st.run_palette_id(&id))
                 .child(
                     text(cmd.title.clone())
-                        .font(FONT_TITLE)
+                        .font(PALETTE_TITLE)
                         .color(title_color)
                         .grow(1.0),
                 )
-                .child(text(cmd.hint.clone()).font(FONT_HINT).color(k.c.text_muted)),
+                .child(text(cmd.hint.clone()).font(CAPTION).color(k.c.text_muted)),
         );
     }
 
@@ -433,8 +449,8 @@ pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
     Dialog::new("palette", title)
         .description(description)
         .open(s.palette_open)
-        .width(540.0)
-        .height(480.0)
+        .width(DIALOG_PALETTE)
+        .height(DIALOG_H_PALETTE)
         .body_padded(true)
         .body_scrollable(true)
         .on_close(|st: &mut State| st.close_palette())

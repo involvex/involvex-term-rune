@@ -2,15 +2,15 @@
 //! over the SSH pane's existing connection (or a connection-only conn
 //! opened from an `sftp://` URL), with a transfer queue strip.
 
-use rune::{El, ScrollSpec, TextEdit, TextStyle, col, row, text};
+use rune::{El, ScrollSpec, TextEdit, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Field, Kit, TextInput};
 
+use super::{
+    BODY, BODY_MEDIUM, CAPTION, DENSE_PX, DENSE_PY, DIALOG_H_SFTP, DIALOG_KEYBOARD,
+    DIALOG_OVERWRITE, DIALOG_SFTP, DIALOG_SM, RADIUS_DENSE, empty_caption, selected_fill,
+};
 use crate::State;
 use crate::ssh_ui::{ExplorerPromptKind, format_size, format_unix};
-
-const FONT_BODY: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
-const FONT_HINT: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
-const FONT_ROW: TextStyle = TextStyle::new(12.0, 460.0).lh(16.0);
 
 pub fn mount(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if s.ssh.explorer.open {
@@ -71,40 +71,28 @@ fn explorer_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             row()
                 .key(format!("sftp-local-{name}"))
                 .w_full()
-                .px(6.0)
-                .py(3.0)
-                .radius(4.0)
-                .fill(if selected {
-                    k.c.layer_01
-                } else {
-                    k.c.bg_base.alpha(0.0)
-                })
+                .px(DENSE_PX)
+                .py(DENSE_PY)
+                .radius(RADIUS_DENSE)
+                .fill(selected_fill(k, selected, false))
                 .hit()
                 .on_press(move |st: &mut State| st.explorer_click_local(&name, is_dir))
                 .child(
-                    text(format!(
-                        "{}{}",
-                        if is_dir { "📁 " } else { "" },
-                        entry.name.clone()
-                    ))
-                    .font(FONT_ROW)
-                    .color(k.c.text_base),
+                    text(sftp_entry_label(is_dir, &entry.name))
+                        .font(BODY_MEDIUM)
+                        .color(k.c.text_base),
                 )
                 .child(
                     text(meta)
-                        .font(FONT_HINT)
+                        .font(CAPTION)
                         .color(k.c.text_muted)
                         .key(format!("sftp-local-meta-{name_for_key}")),
                 ),
         );
     }
     if ex.local_entries.is_empty() {
-        local_list = local_list.child(
-            text("(empty or unreadable)")
-                .font(FONT_HINT)
-                .color(k.c.text_muted)
-                .key("sftp-local-empty"),
-        );
+        local_list =
+            local_list.child(empty_caption(k, "(empty or unreadable)").key("sftp-local-empty"));
     }
     let local_col = col()
         .key("sftp-local-pane")
@@ -152,12 +140,7 @@ fn explorer_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     // Remote column
     let mut remote_list = col().key("sftp-remote-list").w_full().gap(1.0);
     if ex.loading {
-        remote_list = remote_list.child(
-            text("Listing…")
-                .font(FONT_HINT)
-                .color(k.c.text_muted)
-                .key("sftp-remote-loading"),
-        );
+        remote_list = remote_list.child(empty_caption(k, "Listing…").key("sftp-remote-loading"));
     }
     for entry in &ex.remote_entries {
         let name = entry.name.clone();
@@ -178,40 +161,27 @@ fn explorer_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             row()
                 .key(format!("sftp-remote-{name}"))
                 .w_full()
-                .px(6.0)
-                .py(3.0)
-                .radius(4.0)
-                .fill(if selected {
-                    k.c.layer_01
-                } else {
-                    k.c.bg_base.alpha(0.0)
-                })
+                .px(DENSE_PX)
+                .py(DENSE_PY)
+                .radius(RADIUS_DENSE)
+                .fill(selected_fill(k, selected, false))
                 .hit()
                 .on_press(move |st: &mut State| st.explorer_click_remote(&name, is_dir))
                 .child(
-                    text(format!(
-                        "{}{}",
-                        if is_dir { "📁 " } else { "" },
-                        entry.name.clone()
-                    ))
-                    .font(FONT_ROW)
-                    .color(k.c.text_base),
+                    text(sftp_entry_label(is_dir, &entry.name))
+                        .font(BODY_MEDIUM)
+                        .color(k.c.text_base),
                 )
                 .child(
                     text(meta)
-                        .font(FONT_HINT)
+                        .font(CAPTION)
                         .color(k.c.text_muted)
                         .key(format!("sftp-remote-meta-{name_for_key}")),
                 ),
         );
     }
     if ex.remote_entries.is_empty() && !ex.loading {
-        remote_list = remote_list.child(
-            text("(empty)")
-                .font(FONT_HINT)
-                .color(k.c.text_muted)
-                .key("sftp-remote-empty"),
-        );
+        remote_list = remote_list.child(empty_caption(k, "(empty)").key("sftp-remote-empty"));
     }
     let remote_col = col()
         .key("sftp-remote-pane")
@@ -278,8 +248,8 @@ fn explorer_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .w_full()
             .gap(8.0)
             .center()
-            .child(text(t.label.clone()).font(FONT_BODY).color(k.c.text_base))
-            .child(text(state).font(FONT_HINT).color(k.c.text_muted));
+            .child(text(t.label.clone()).font(BODY).color(k.c.text_base))
+            .child(text(state).font(CAPTION).color(k.c.text_muted));
         if t.active {
             let id = t.id;
             trow = trow.child(
@@ -351,7 +321,7 @@ fn explorer_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !ex.message.is_empty() {
         body = body.child(
             text(ex.message.clone())
-                .font(FONT_HINT)
+                .font(CAPTION)
                 .color(k.c.text_muted)
                 .key("sftp-message"),
         );
@@ -369,14 +339,22 @@ fn explorer_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     Dialog::new("sftp-explorer", "SFTP explorer")
         .description("Local files on the left, remote files on the right. Double-click a folder to open it. Transfers run over the SSH connection.")
         .open(true)
-        .width(920.0)
-        .height(600.0)
+        .width(DIALOG_SFTP)
+        .height(DIALOG_H_SFTP)
         .body_padded(true)
         .body_scrollable(false)
         .on_close(|st: &mut State| st.ssh.explorer.open = false)
         .child(body)
         .footer(footer)
         .build(k, layer);
+}
+
+fn sftp_entry_label(is_dir: bool, name: &str) -> String {
+    if is_dir {
+        format!("▸ {name}")
+    } else {
+        format!("  {name}")
+    }
 }
 
 fn prompt_dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
@@ -397,7 +375,7 @@ fn prompt_dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .gap(8.0)
             .child(
                 text(desc.to_string())
-                    .font(FONT_BODY)
+                    .font(BODY)
                     .color(k.c.text_base)
                     .key("sftp-prompt-desc"),
             )
@@ -433,7 +411,7 @@ fn prompt_dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
             );
         Dialog::new("sftp-prompt", title)
             .open(true)
-            .width(420.0)
+            .width(DIALOG_SM)
             .body_padded(true)
             .on_close(|st: &mut State| st.ssh.explorer.prompt = None)
             .child(body)
@@ -468,7 +446,7 @@ fn prompt_dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
         };
         let body = col().key("sftp-overwrite-body").w_full().gap(8.0).child(
             text(desc)
-                .font(FONT_BODY)
+                .font(BODY)
                 .color(k.c.text_base)
                 .key("sftp-overwrite-desc"),
         );
@@ -491,7 +469,7 @@ fn prompt_dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
             );
         Dialog::new("sftp-overwrite", "Overwrite existing file?")
             .open(true)
-            .width(460.0)
+            .width(DIALOG_OVERWRITE)
             .body_padded(true)
             .on_close(|st: &mut State| st.explorer_confirm_overwrite(false))
             .child(body)
@@ -504,7 +482,7 @@ fn prompt_dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
             text(format!(
                 "Delete “{name}” on the server? Folders are removed only when empty."
             ))
-            .font(FONT_BODY)
+            .font(BODY)
             .color(k.c.text_base)
             .key("sftp-delete-desc"),
         );
@@ -527,7 +505,7 @@ fn prompt_dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
             );
         Dialog::new("sftp-delete", "Delete remote entry?")
             .open(true)
-            .width(440.0)
+            .width(DIALOG_KEYBOARD)
             .body_padded(true)
             .on_close(|st: &mut State| st.ssh.explorer.confirm_delete = None)
             .child(body)

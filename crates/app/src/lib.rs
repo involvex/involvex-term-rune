@@ -4095,7 +4095,7 @@ mod tests {
               \x1b]133;A\x07P3>\x1b]133;B\x07echo three\r\n\x1b]133;C\x07three\r\n\x1b]133;D;0\x07",
         );
         let mut flood = Vec::new();
-        for i in 0..40 {
+        for i in 0..80 {
             flood.extend_from_slice(format!("pad{i}\r\n").as_bytes());
         }
         handle.feed_output(&flood);
@@ -4140,9 +4140,11 @@ mod tests {
         rt.poll = Some(poll_state);
         rt.frame(0.0);
         rt.frame(0.05);
-        // Layout resizes the pane, which clears marks. Feed after the grid settles.
+        // Layout resizes the pane, which clears marks. Kill the live shell so
+        // later prompt output cannot snap the jumped view back to the bottom.
         {
             let handle = rt.state.hub.get(&pane_id).expect("pane");
+            handle.kill();
             feed_three_commands(&handle);
         }
         let anchors: Vec<i64> = rt
@@ -4165,19 +4167,18 @@ mod tests {
         });
         rt.frame(0.05);
         assert_eq!(rt.state.current_mark.get(&pane_id).copied(), Some(newest));
+        let scrolled = rt.state.hub.get(&pane_id).expect("pane").snapshot();
         assert!(
-            rt.state
-                .hub
-                .get(&pane_id)
-                .expect("pane")
-                .snapshot()
-                .display_offset
-                > 0,
+            scrolled.history_size > 0,
+            "flood should leave the newest prompt in scrollback"
+        );
+        assert!(
+            scrolled.display_offset > 0,
             "prev-mark into history should scroll"
         );
         assert!(
-            rt.find(&format!("pane-{pane_id}-find-0-0")).is_some()
-                || (0..24).any(|row| rt.find(&format!("pane-{pane_id}-find-{row}-0")).is_some()),
+            (0..scrolled.rows)
+                .any(|row| rt.find(&format!("pane-{pane_id}-find-{row}-0")).is_some()),
             "landed command block should paint an amber highlight"
         );
 

@@ -33,7 +33,7 @@
 - Prefer `rune_theme_opencode::kit` semantic colors for chrome; terminal grid default cells follow `settings.theme.fg` / `bg` (fresh-install defaults fg `#06D700` / bg `#000000`; existing `settings.json` stays).
 - Pad with `Cx::safe_area()` and `Cx::keyboard_inset()`.
 - Never `pty.write` shell init into a live session — inject OSC hooks via spawn args.
-- Settings live at `~/.involvex-term/settings.json` (unknown keys preserved on write). Full original Electron schema plus Rune extras (`schemaVersion`, ligatures, copyOnSelect, cursorBlink, cursorColor). `schemaVersion` / session `version` 1; missing versions migrate on load. Settings is live-apply (no Save) across nine tabs (the eight Electron tabs plus SSH).
+- Settings live at `~/.involvex-term/settings.json` (unknown keys preserved on write). Full original Electron schema plus Rune extras (`schemaVersion`, ligatures, copyOnSelect, cursorBlink, cursorColor). `schemaVersion` / session `version` 1; missing versions migrate on load. Settings is live-apply (no Save) across nine tabs (the eight Electron tabs plus SSH). `terminal.pasteWarn` (default false) asks before a multi-line paste even when the pane is in bracketed-paste mode.
 
 ## Gotchas
 
@@ -50,6 +50,7 @@
 - Chrome hotkeys come from `settings.hotkeys`. Ctrl+L / Ctrl+G / Ctrl+P and unmodified Tab stay with the shell even if remapped.
 - Pane focus cycles with remappable `Ctrl+Alt+Right` / `Ctrl+Alt+Left`. Plain Ctrl+Arrow word-motion stays with the shell. Tab also stays with the shell, so the split divider is not in the Tab order; `Ctrl+Alt+=` / `Ctrl+Alt+-` grow and shrink the focused pane. Shift+F10 and the Menu key open the focused pane menu.
 - Tab rename, pin, and move: palette "Rename tab…" or right-click a tab chip; "Reset title" clears `customTitle`. Pin blocks close, including the confirm-close path. Move the active tab with remappable `Ctrl+Alt+Shift+Left` / `Ctrl+Alt+Shift+Right` or the palette. Drag a chip on the tab strip to reorder; the landing chip shows an accent border, and the new order persists. Presses on the close `×` do not start a drag. Tab color is still open.
+- Multi-line paste: `paste_into` asks first when the normalized text has an interior newline and either the pane is not in bracketed-paste mode or `terminal.pasteWarn` is on. A trailing newline alone is still a single-line paste. Cancel leaves the clipboard ring unchanged. Esc cancels `pending_paste`.
 - App tests that persist or reload `session.json` must call `IsolatedSession::start()` first. `cargo test` runs in parallel, and sharing `~/.involvex-term/session.json` makes persist/load assertions flake.
 - The Rune desktop is single-instance. A second `involvex-term` launch forwards argv over localhost (`rune-instance.lock` / `rune-instance.port` under `~/.involvex-term/`) and exits. The port file also holds a per-launch IPC token; the listener rejects argv without that token and caps each payload at 64 KiB. `sp` / `nt` apply after shells bootstrap. While the listener is up, `poll_state` arms a 50ms wake so a resting window still drains CLI commands. A second launch also shows a hidden window.
 - Desktop launch uses `App::keep_running`. Close-to-tray and quake hide the window without dropping `TermHub`. Tray Quit (or close when tray is off / close-to-tray is off) drops the hub and reaps ConPTY children.
@@ -64,6 +65,7 @@
 - Snapshot/mutex decoupling is wired: pane output marks the VTE dirty, and the UI reads a published `Arc` snapshot refreshed at most once per poll.
 - SGR attributes, OSC 0/2 titles, and BEL tab badges are wired. Pinned Rune rev `080b6271` exposes `TextDecoration`, `TextStyle` weight/italic, and `Tx::set_title`. The app enables Rune `speech` and `audio-decode` so opt-in completion speech and sound can run.
 - Tab rename/reset, pin (blocks close), move left/right, and drag reorder on the tab strip are wired. Optional tab color stays open.
+- Multi-line paste confirmation is wired (`terminal.pasteWarn`, confirm dialog). Bracketed paste with the toggle off stays unchanged.
 - Window geometry persistence and check-only GitHub Release updates are wired. Acrylic/Mica, plugin loader, WebGL, and updater download/install stay unavailable in the Rune build; their settings keys still round-trip.
 - Chrome tokens live in `crates/app/src/ui/mod.rs`. Tab chips scroll horizontally when the strip overflows; long tab titles and footer CWD/git/sys text truncate. Dialogs keep their current sizes and rely on the pinned kit viewport clamp.
 

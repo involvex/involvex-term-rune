@@ -390,6 +390,9 @@ pub struct TerminalSettings {
     pub cursor_color: String,
     #[serde(default, rename = "clipboardPersist")]
     pub clipboard_persist: bool,
+    /// When true, even a bracketed paste asks before writing multi-line text.
+    #[serde(default, rename = "pasteWarn")]
+    pub paste_warn: bool,
     #[serde(default = "default_snippets")]
     pub snippets: Vec<CommandSnippet>,
     #[serde(default, rename = "projectProfiles")]
@@ -434,6 +437,7 @@ impl Default for TerminalSettings {
             cursor_blink: true,
             cursor_color: default_cursor_color(),
             clipboard_persist: false,
+            paste_warn: false,
             snippets: default_snippets(),
             project_profiles: Vec::new(),
             quick_commands: Vec::new(),
@@ -988,6 +992,30 @@ mod tests {
         let again = load_settings(&path);
         assert!(again.settings.window.explorer_context_menu);
         assert_eq!(again.settings.window.width, 1200.0);
+    }
+
+    #[test]
+    fn paste_warn_defaults_off_and_round_trips() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, r##"{"terminal":{"copyOnSelect":true}}"##).unwrap();
+        let loaded = load_settings(&path);
+        assert!(!loaded.settings.terminal.paste_warn);
+
+        fs::write(
+            &path,
+            r##"{"terminal":{"pasteWarn":true},"customThing":{"keep":true}}"##,
+        )
+        .unwrap();
+        let loaded = load_settings(&path);
+        assert!(loaded.settings.terminal.paste_warn);
+        assert!(loaded.raw.contains_key("customThing"));
+        save_settings(&path, &loaded.settings, &loaded.raw).unwrap();
+        let again_text = fs::read_to_string(&path).unwrap();
+        assert!(again_text.contains("pasteWarn"));
+        assert!(again_text.contains("customThing"));
+        let again = load_settings(&path);
+        assert!(again.settings.terminal.paste_warn);
     }
 
     #[test]

@@ -49,6 +49,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.rename_tab.is_some() {
         mount_rename_dialog(s, k, &mut layer);
     }
+    if s.pending_paste.is_some() {
+        mount_paste_dialog(s, k, &mut layer);
+    }
 
     let title_strip = el()
         .key("titlebar")
@@ -113,6 +116,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             || st.palette_open
             || st.find_open
             || st.rename_tab.is_some()
+            || st.pending_paste.is_some()
+            || st.pending_close_tab.is_some()
             || st.ssh.connect_open
             || st.ssh.explorer.open
             || !st.ssh.prompts.is_empty()
@@ -123,6 +128,59 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             grid::paste_into(st, &id, text);
         }
     })
+}
+
+fn paste_preview(text: &str) -> String {
+    const MAX_CHARS: usize = 240;
+    let mut out = String::new();
+    for (i, ch) in text.chars().enumerate() {
+        if i >= MAX_CHARS {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn mount_paste_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(pending) = s.pending_paste.as_ref() else {
+        return;
+    };
+    let lines = pending.text.lines().count().max(1);
+    let body = col().key("confirm-paste-body").w_full().gap(8.0).child(
+        text(paste_preview(&pending.text))
+            .font(BODY_MEDIUM)
+            .key("confirm-paste-preview"),
+    );
+    let footer = row()
+        .w_full()
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|st: &mut State| st.cancel_pending_paste())
+                .build(k)
+                .key("confirm-paste-cancel"),
+        )
+        .child(
+            Button::new("Paste")
+                .on_press(|st: &mut State| st.confirm_pending_paste())
+                .build(k)
+                .key("confirm-paste-ok"),
+        );
+    Dialog::new("confirm-paste", "Paste multiple lines?")
+        .description(format!(
+            "{lines} lines. Pasting may run more than one command."
+        ))
+        .open(true)
+        .width(DIALOG_SM)
+        .body_padded(true)
+        .on_close(|st: &mut State| st.cancel_pending_paste())
+        .child(body)
+        .footer(footer)
+        .build(k, layer);
 }
 
 fn mount_rename_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
@@ -213,6 +271,10 @@ fn global_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if matches!(ev.key, Key::Escape) && s.pending_close_tab.is_some() {
         s.cancel_close_tab();
+        return true;
+    }
+    if matches!(ev.key, Key::Escape) && s.pending_paste.is_some() {
+        s.cancel_pending_paste();
         return true;
     }
     if s.rename_tab.is_some() {

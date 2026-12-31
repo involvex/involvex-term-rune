@@ -502,6 +502,15 @@ fn terminal_body(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             },
             "clipboard-persist",
         ))
+        .child(toggle(
+            k,
+            "Warn before pasting multiple lines",
+            s.settings.terminal.paste_warn,
+            |st| {
+                st.settings.terminal.paste_warn = !st.settings.terminal.paste_warn;
+            },
+            "paste-warn",
+        ))
         .child(
             Field::new()
                 .label("Scrollback lines")

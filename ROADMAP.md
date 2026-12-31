@@ -17,12 +17,11 @@ Rust rewrite of involvex-term. Electron app remains the shipping channel until t
 9. Exact-rect tab drop hit-testing if mixed-width chips feel off after drag reorder
 10. Share tab drag reorder: free announcement draft in SHARE.md
 11. Share OSC 52 clipboard: free announcement draft in SHARE.md
-12. Emit OSC 633 A/B/C/D from the built-in pwsh/PowerShell prompt wraps so prompt marks work without an extra shell-integration script
-13. Feed shell memory from OSC 133 B→C screen text for shells that do not emit OSC 633 `E`
-14. Share prompt marks: free announcement draft in SHARE.md
 
 ## Done
 
+- [x] Built-in shell integration: pwsh/PowerShell, bash, zsh, and WSL emit OSC 633 A/B/C/D (cmd emits A/B at the prompt). OSC 7 / 9;9 cwd hooks stay in place. When a shell sends no OSC 633 `E`, the pane records sanitized B→C command text into shell memory
+- [x] Share prompt marks: SHARE.md now describes built-in profile emission and jump keys
 - [x] Prompt marks and jump to previous/next command: OSC 133/633 A/B/C/D recorded in the pane OSC intercept; `Ctrl+Shift+M` plants a manual mark; `Ctrl+Shift+Up` / `Ctrl+Shift+Down` jump in the focused pane and paint the command block; OSC 633 `E` still feeds shell memory
 - [x] OSC 52 clipboard: opt-in `terminal.osc52` (default off). Stores write the system clipboard and the copy ring; reads prompt every time; 64 KiB cap; unknown-key preservation keeps `settings.json` safe for Electron
 - [x] Optional tab color: preset swatches plus None in the rename dialog (chip right-click or palette "Tab color…"); `session.json` `color` stays a `#RRGGBB` string; the chip paints a small accent bar and names the color in its label. A foreign hex from Electron still paints and is kept on save
